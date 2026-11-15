@@ -265,7 +265,7 @@ namespace Oumijia.EplanUi
             if (shortName.Length == 0) shortName = longName.Length > 0 ? longName : "(Không tên)";
 
             var label = shortName;
-            if (longName.Length > 0 && !string.Equals(longName, shortName, StringComparison.OrdinalIgnoreCase))
+            if (longName.Length > 0)
             {
                 label = shortName + " (" + longName + ")";
             }
