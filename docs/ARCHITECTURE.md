@@ -11,7 +11,8 @@
 │   ├── Xuất EDZ   ──► ExportEdzAction ──► ExportEdzForm ──► PartsTreeModel          │
 │   └── Data Portal ─► DataPortalAction ──► DataPortalTabView (native, cần UAT)       │
 │                                                                                    │
-│  API chính thức:  MDPartsManagement.ImportParts / MDPartsDatabase.ExportParts      │
+│  API chính thức:  MDPartsManagement.ImportParts / MDPartsDatabase.ExportParts/      │
+│                   ExportPartsDatabaseItems (part + bản ghi khác)                   │
 │  Converter EDZ:   IXPartsImportExportEdz                                           │
 │  Không còn WebView2/PortalHost từ v0.6.0.                                           │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -38,8 +39,8 @@
 | `Actions/DataPortalAction.cs` | action `OumijiaDataPortal` (25) — wrapper gọi Data Portal native |
 | `Actions/ToggleMainMenuAction.cs` | action `OumijiaToggleMainMenu` (26) — bật/tắt menu bar nếu EPLAN hỗ trợ |
 | `Ui/ImportEdzForm.cs` | nhập batch EDZ (đơn giản hóa v0.4.0: chọn file/thư mục → NHẬP; mặc định cập nhật + thêm mới) |
-| `Ui/ExportEdzForm.cs` | dialog xuất v3: cây nhóm + panel chi tiết + 2 chế độ (chọn cây / theo loại bản ghi) |
-| `Ui/PartsTreeModel.cs` | `PartEntry`/`PartInfo` (đọc chuỗi hiển thị), `PartsTreeModel` (dựng cây nhóm) |
+| `Ui/ExportEdzForm.cs` | dialog xuất v4: cây đủ 7 nhánh như Parts Management + panel chi tiết + 2 chế độ (mục chọn trên cây / theo loại bản ghi) |
+| `Ui/PartsTreeModel.cs` | `PartEntry`/`PartInfo` (đọc chuỗi hiển thị), `RecordItem`/`RecordGroup` (6 loại bản ghi không phải part), `PartsTreeModel` (dựng cây nhóm) |
 | `AddinLog.cs` / `AddinCsvLog.cs` | log `%APPDATA%\Tool Oumijia\logs\` + CSV kiểm toán |
 
 Các action **phải được đăng ký** trong settings mục `Services.AsmActions` mới gọi được
@@ -60,10 +61,16 @@ MDPartsManagement.ImportParts(files, "IXPartsImportExportEdz", mode, bExtraLang,
 ```
 A) Xuất theo lựa chọn trên cây:
 ExportEdzForm (cây + panel chi tiết)
-    │  tick chọn part/nhóm
+    │  tick part/nhóm + 6 nhánh bản ghi (Accessory list / Accessory placement /
+    │  Drilling pattern / Connection point pattern / Customer / Manufacturer-supplier)
     ▼
-MDPartsDatabase.ExportParts(đích, DataFormat.EDZ, IEnumerable<MDPart>)
-    ├─► 1 file parts.edz   hoặc   mỗi part 1 file
+mọi mục đã tick → MDPartsDatabase.ExportPartsDatabaseItems(đích, DataFormat.EDZ,
+                    IEnumerable<MDPartsDatabaseItem>)   // part + bản ghi trộn
+    ├─► 1 file EDZ (parts.edz / <mã part>.edz / <tên bản ghi>.edz)
+    ├─► EPLAN từ chối mixed → tự tách: parts.edz, *.accessory-lists.edz,
+    │   *.accessory-placements.edz, *.drilling-patterns.edz,
+    │   *.connection-point-patterns.edz, *.addresses.edz
+    └─► "Mỗi part một file": chỉ part, 6 nhánh bản ghi bị xám + chặn tick
 
 B) Xuất theo loại bản ghi (như EPLAN):
 MDPartsManagement.ExportParts(đích, "IXPartsImportExportEdz", "",
@@ -102,6 +109,18 @@ không có cửa sổ dockable: **không** dùng làm opener. Tab Cloud gốc kh
 - Fallback 3 tầng trong `PartInfo.ReadDisplayText`, không bao giờ ném lỗi.
 - Key theo part ổn định: `MDPartsDatabaseItem.AdoId` (int) — dùng cho `HashSet` tick chọn.
 - Part number: `ARTICLE_PARTNR` (fallback `MDPart.PartNr`).
+
+## Đọc 6 loại bản ghi còn lại (v0.7.2 — xem AGENTS.md R21)
+
+- `MDPartsDatabase.AccessoryLists / AccessoryPlacements / Constructions / ConnectionPointInfos`
+  trả mảng `MDAccessoryList / MDAccessoryPlacement / MDConstruction / MDConnectionPointInfo`
+  (đều kế thừa `MDPartsDatabaseItem`, có `Name`, `AdoId`, `Properties`).
+- `Customers / Manufacturers` trả `MDAddress[]`; tên hiển thị = `ShortName` +
+  `Properties[Properties.MDPartsDatabaseItem.PART_ADDRESS_LONGNAME]`
+  (fallback `PART_ADDRESS_NAME1`) → nhãn `ShortName (LongName)`.
+- Khóa tick bản ghi = `Kind + "#" + AdoId` (AdoId có thể trùng giữa hai bảng).
+- Xuất trộn: `ExportPartsDatabaseItems(file, DataFormat.EDZ, IEnumerable<MDPartsDatabaseItem>)`;
+  nếu trả `false`/ném lỗi thì tách file theo loại (xem luồng Xuất EDZ ở trên).
 
 ## Quyết định thiết kế
 

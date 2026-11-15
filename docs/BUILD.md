@@ -18,6 +18,12 @@
 dotnet build src/Oumijia.EplanAddIn/Oumijia.EplanAddIn.csproj -c Release `
   -p:EplanTargetFramework=net481 `
   -p:EplanApiDir="C:\Program Files\EPLAN\Platform\2026.0.3\Bin"
+
+# Add-in cho EPLAN Electric P8 2022.0.3 (net48) — BẮT BUỘC thêm -p:EplanApi2022=true,
+# nếu thiếu sẽ lỗi CS1501/CS1061 ở AddIn.cs (4 tham số AddCommand, AddCommandWithId)
+dotnet build src/Oumijia.EplanAddIn/Oumijia.EplanAddIn.csproj -c Release `
+  -p:EplanApiDir="C:\Program Files\EPLAN\Platform\2022.0.3\Bin" `
+  -p:EplanApi2022=true
 ```
 
 Output chính:

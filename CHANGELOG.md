@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] — 2026-11-15
+
+Mở rộng **Xuất EDZ**: cây chọn giờ có đủ 7 nhánh như **Parts Management** của EPLAN, không chỉ part.
+
+### Added
+- Cây chọn có đúng thứ tự navigator EPLAN: `Parts (N)` (giữ nguyên cây nhóm sản phẩm cũ) → `Accessory list` → `Accessory placement` → `Drilling pattern` → `Connection point pattern` → `Customer` → `Manufacturer / supplier`.
+- Tick được cả 6 loại bản ghi không phải part; nút **Chọn tất cả** / **Bỏ chọn** / **Lấy từ Parts Management** áp dụng cho mọi nhánh. Khóa tick tách riêng theo `Kind + AdoId` nên trùng AdoId giữa hai bảng không lẫn nhau.
+- Nhãn địa chỉ hiển thị `ShortName (LongName)` như EPLAN — ví dụ `ABB (ABB)`, `ETN (Eaton)`; panel chi tiết có đầy đủ Tên 1–3, đường, mã bưu chính/thành phố, tỉnh, điện thoại, fax, email, ghi chú.
+- Xuất trộn part + bản ghi khác trong **một file EDZ** qua `ExportPartsDatabaseItems`. Nếu EPLAN từ chối, tool tự tách theo loại: `parts.edz`, `*.accessory-lists.edz`, `*.accessory-placements.edz`, `*.drilling-patterns.edz`, `*.connection-point-patterns.edz`, `*.addresses.edz` và báo rõ từng file.
+- Tên file tự động: 1 part → mã sản phẩm; 1 bản ghi → tên bản ghi; nhiều mục → `parts.edz`.
+
+### Changed
+- Chế độ **"Mỗi part một tệp"** chỉ xuất part: 6 nhánh bản ghi bị làm xám, tick vào sẽ bị chặn kèm thông báo; chuyển sang chế độ này sẽ tự bỏ các bản ghi đã tick.
+- Nhãn đổi thành `Parts Database → bản ghi (tick để xuất)` và phạm vi `Mục đã chọn trên cây`.
+- Không thay đổi **Nhập EDZ** và chế độ **Theo loại bản ghi**.
+
+### Verified
+- Build `net48` với API EPLAN Platform 2022.0.3 (`-p:EplanApi2022=true`): 0 warning / 0 error.
+- Deploy thủ công vào `%APPDATA%\Tool Oumijia\AddIn\2022`, backup `*.bak-20261115`.
+
+### Packages
+- Chưa đóng gói ZIP; bản cài đặt là DLL build tại chỗ (0.7.2.0).
+
 ## [0.7.1] — 2026-11-09
 
 Hotfix cho **Add-in 2022**: dọn 2 nút **Eplan Cloud dashboard** / **Data Portal** bị nhân đôi trong tab Tool Oumijia.

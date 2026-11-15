@@ -1,6 +1,6 @@
-﻿# Hướng dẫn sử dụng — Tool Oumijia (v0.7.1)
+﻿# Hướng dẫn sử dụng — Tool Oumijia (v0.7.2)
 
-> **Phiên bản hiện tại: v0.7.1 (pre-release).** Script Edition và shared runtime mới **chưa GUI UAT trên Education 2026.0.3**; Add-in 2026 không có. Add-in 2022.0.3 đã GUI UAT giao diện; **nhập thật vào Parts Database chưa được test** — luôn dùng database test. Xem [INSTALL.md](INSTALL.md).
+> **Phiên bản hiện tại: v0.7.2 (pre-release).** Xuất EDZ có đủ 7 nhánh như Parts Management (part + 6 loại bản ghi). Script Edition và shared runtime mới **chưa GUI UAT trên Education 2026.0.3**; Add-in 2026 không có. Add-in 2022.0.3 đã GUI UAT giao diện; **nhập thật vào Parts Database chưa được test** — luôn dùng database test. Xem [INSTALL.md](INSTALL.md).
 
 Ribbon **Tool Oumijia** gồm:
 
@@ -43,17 +43,39 @@ Log:
 1. Đảm bảo Parts Database đang mở trong EPLAN.
 2. Ribbon **Tool Oumijia → Xuất EDZ**
 3. Dùng ô **Tìm** để lọc cây theo mã hàng/tên/hãng.
-4. Tick part/nhóm; tick nhóm để chọn cả nhánh.
-5. Panel bên phải hiển thị chi tiết part hoặc tổng số part của nhóm.
+4. Tick mục cần xuất; tick nhóm để chọn cả nhánh.
+5. Panel bên phải hiển thị chi tiết part, hoặc địa chỉ/tổng số vị trí của bản ghi.
 6. Chọn **Cách xuất**:
-   - `Part đã chọn trên cây`, hoặc
+   - `Mục đã chọn trên cây`, hoặc
    - `Theo loại bản ghi (như EPLAN)`.
 
-### 2.1 Xuất part đã chọn
+Cây có đúng 7 nhánh như **Parts Management** của EPLAN, theo thứ tự:
 
-- `Một file EDZ`: 1 part → tên file theo mã; N part → `parts.edz`.
-- `Mỗi part một file`: mỗi part một file `.edz`.
+| Nhánh | Nội dung |
+| --- | --- |
+| `Parts (N)` | Cây nhóm sản phẩm → hãng → part (như trước đây) |
+| `Accessory list (N)` | Danh mục phụ kiện |
+| `Accessory placement (N)` | Vị trí phụ kiện |
+| `Drilling pattern (N)` | Mẫu khoan |
+| `Connection point pattern (N)` | Mẫu điểm nối |
+| `Customer (N)` | Khách hàng |
+| `Manufacturer / supplier (N)` | Hãng / nhà cung cấp — nhãn `ShortName (LongName)`, ví dụ `ABB (ABB)`, `ETN (Eaton)` |
+
+Nhánh nào EPLAN không đọc được sẽ không hiện; số trong ngoặc là số mục tìm thấy (đã áp bộ lọc Tìm).
+
+### 2.1 Xuất mục đã chọn
+
+- `Một file EDZ`: 1 part → tên file theo mã; 1 bản ghi → tên bản ghi; nhiều mục → `parts.edz`.
+- Part và bản ghi khác được xuất **chung một file EDZ**. Nếu EPLAN từ chối xuất trộn, tool tự tách theo loại và báo đường dẫn từng file:
+  - `parts.edz`
+  - `*.accessory-lists.edz`
+  - `*.accessory-placements.edz`
+  - `*.drilling-patterns.edz`
+  - `*.connection-point-patterns.edz`
+  - `*.addresses.edz` (Customer + Manufacturer / supplier)
+- `Mỗi part một file`: mỗi part một file `.edz`. Chế độ này **chỉ xuất part** — 6 nhánh bản ghi bị làm xám, tick vào sẽ bị chặn; chuyển sang chế độ này tự bỏ các bản ghi đã tick.
 - Thư mục chọn được ghi nhớ.
+- **Lấy từ Parts Management**: lấy mọi mục đang chọn bên Parts Management (part và bản ghi) — ở chế độ mỗi part một file chỉ lấy part.
 
 ### 2.2 Theo loại bản ghi
 

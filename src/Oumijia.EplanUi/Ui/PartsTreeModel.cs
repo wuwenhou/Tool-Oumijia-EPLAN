@@ -83,11 +83,12 @@ namespace Oumijia.EplanUi
     /// </summary>
     public static class PartInfo
     {
-        public static string ReadText(MDPart part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem propertyId)
+        public static string ReadText(MDPartsDatabaseItem item, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem propertyId)
         {
+            if (item == null) return string.Empty;
             try
             {
-                MDPropertyValue value = part.Properties[propertyId];
+                MDPropertyValue value = item.Properties[propertyId];
                 return ReadDisplayText(value);
             }
             catch
@@ -196,6 +197,154 @@ namespace Oumijia.EplanUi
                 if (c < '0' || c > '9') return false;
             }
             return value.Length > 0;
+        }
+    }
+
+    /// <summary>
+    /// Một bản ghi không phải part trong Parts Database (Accessory list / Accessory placement /
+    /// Drilling pattern / Connection point pattern / Customer / Manufacturer-supplier).
+    /// Tất cả đều kế thừa <see cref="MDPartsDatabaseItem"/> nên tick chung và xuất chung EDZ được.
+    /// </summary>
+    public sealed class RecordItem
+    {
+        public const string KindAccessoryList = "Accessory list";
+        public const string KindAccessoryPlacement = "Accessory placement";
+        public const string KindDrillingPattern = "Drilling pattern";
+        public const string KindConnectionPointPattern = "Connection point pattern";
+        public const string KindCustomer = "Customer";
+        public const string KindManufacturer = "Manufacturer / supplier";
+
+        public readonly MDPartsDatabaseItem Item;
+        public readonly string Kind;
+        public readonly string Name;
+        public readonly string ShortName;
+        public readonly string LongName;
+        public readonly int AdoId;
+        public readonly string Label;
+
+        private RecordItem(MDPartsDatabaseItem item, string kind, string name,
+                           string shortName, string longName, string label)
+        {
+            Item = item;
+            Kind = kind;
+            Name = name;
+            ShortName = shortName;
+            LongName = longName;
+            AdoId = ReadAdoId(item);
+            Label = label;
+        }
+
+        /// <summary>Khóa tick — cùng AdoId ở hai bảng khác nhau không được trùng nhau.</summary>
+        public string Key
+        {
+            get { return Kind + "#" + AdoId; }
+        }
+
+        public static RecordItem FromNamed(MDPartsDatabaseItem item, string kind)
+        {
+            if (item == null) return null;
+            var name = ReadName(item);
+            if (name.Length == 0) name = "(Không tên)";
+            return new RecordItem(item, kind, name, name, string.Empty, name);
+        }
+
+        /// <summary>Address hiển thị kiểu EPLAN: "ABB (ABB)", "ETN (Eaton)".</summary>
+        public static RecordItem FromAddress(MDAddress address, string kind)
+        {
+            if (address == null) return null;
+
+            var shortName = ReadShortName(address);
+            var longName = PartInfo.ReadText(address,
+                Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.PART_ADDRESS_LONGNAME);
+            if (longName.Length == 0)
+            {
+                longName = PartInfo.ReadText(address,
+                    Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.PART_ADDRESS_NAME1);
+            }
+
+            if (shortName.Length == 0) shortName = longName.Length > 0 ? longName : "(Không tên)";
+
+            var label = shortName;
+            if (longName.Length > 0 && !string.Equals(longName, shortName, StringComparison.OrdinalIgnoreCase))
+            {
+                label = shortName + " (" + longName + ")";
+            }
+
+            return new RecordItem(address, kind, shortName, shortName, longName, label);
+        }
+
+        private static string ReadShortName(MDAddress address)
+        {
+            try { return Clean(address.ShortName); }
+            catch { return string.Empty; }
+        }
+
+        public bool Matches(string query)
+        {
+            if (string.IsNullOrEmpty(query)) return true;
+            return Label.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+                || Kind.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>Cùng một bản ghi? (API trả wrapper mới mỗi lần đọc — so kiểu + AdoId.)</summary>
+        public bool SameAs(MDPartsDatabaseItem other)
+        {
+            if (other == null || Item == null) return false;
+            if (!other.GetType().Equals(Item.GetType())) return false;
+            return other.AdoId == AdoId;
+        }
+
+        private static int ReadAdoId(MDPartsDatabaseItem item)
+        {
+            try { return item.AdoId; }
+            catch { return 0; }
+        }
+
+        private static string ReadName(MDPartsDatabaseItem item)
+        {
+            try
+            {
+                var list = item as MDAccessoryList;
+                if (list != null) return Clean(list.Name);
+                var placement = item as MDAccessoryPlacement;
+                if (placement != null) return Clean(placement.Name);
+                var construction = item as MDConstruction;
+                if (construction != null) return Clean(construction.Name);
+                var connection = item as MDConnectionPointInfo;
+                if (connection != null) return Clean(connection.Name);
+                var address = item as MDAddress;
+                if (address != null) return Clean(address.ShortName);
+            }
+            catch
+            {
+                // property không đọc được — coi như không tên
+            }
+            return string.Empty;
+        }
+
+        private static string Clean(string value)
+        {
+            return string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();
+        }
+    }
+
+    /// <summary>Nhánh cấp 1 của cây — giữ đúng thứ tự như Parts Management của EPLAN.</summary>
+    public sealed class RecordGroup
+    {
+        public const string KindParts = "Parts";
+
+        public readonly string Kind;
+        public readonly string Title;
+
+        public RecordGroup(string kind, string title)
+        {
+            Kind = kind;
+            Title = title;
+        }
+
+        public bool IsParts
+        {
+            get { return string.Equals(Kind, KindParts, StringComparison.OrdinalIgnoreCase); }
         }
     }
 

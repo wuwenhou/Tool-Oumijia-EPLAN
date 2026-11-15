@@ -2,7 +2,7 @@
 
 **Add-in / Script cho EPLAN: nhập/xuất `.edz`, mở Data Portal native của EPLAN và quản lý dữ liệu linh kiện ngay trong EPLAN.**
 
-> **v0.7.1 là pre-release (2026-11-09).** Nhập EDZ trên EPLAN Electric P8 2022.0.3 đã GUI UAT (checkbox từng part, layout đồng bộ); **nhập thật vào Parts Database chưa được test** — chỉ dùng database test. Script Edition 2026 được build lại nhưng **chưa GUI UAT trên Education 2026.0.3**; nếu bạn cần ổn định trên 2026, dùng bản v0.6.0-2026. Chi tiết: [docs/releases/v0.7.1.md](docs/releases/v0.7.1.md) · [docs/PLAN-v0.7.0.md](docs/PLAN-v0.7.0.md).
+> **v0.7.2 là pre-release (2026-11-15).** Xuất EDZ có cây đủ 7 nhánh như Parts Management (part + 6 loại bản ghi, nhãn địa chỉ `ShortName (LongName)`); nhập EDZ không đổi. Nhập EDZ trên EPLAN Electric P8 2022.0.3 đã GUI UAT (checkbox từng part, layout đồng bộ); **nhập thật vào Parts Database chưa được test** — chỉ dùng database test. Script Edition 2026 được build lại nhưng **chưa GUI UAT trên Education 2026.0.3**; nếu bạn cần ổn định trên 2026, dùng bản v0.6.0-2026. Chi tiết: [CHANGELOG.md](CHANGELOG.md) · [docs/releases/v0.7.1.md](docs/releases/v0.7.1.md).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-informational)
@@ -17,7 +17,7 @@
 
 Installer candidate cho `-ListInstalled` và `-TargetW3u`; chỉ chọn Script Education 2026.0.3, **chưa UAT cài headless**, không tự dùng DLL 2026 cho bản khác. Xem [cài đặt](docs/INSTALL.md).
 
-## Tính năng (pre-release v0.7.1; khác v0.6.0)
+## Tính năng (pre-release v0.7.2; khác v0.6.0)
 
 ### Nhập EDZ — đồng bộ với Xuất
 - Chọn nhiều tệp/thư mục, quét thư mục con.
@@ -31,11 +31,12 @@ Installer candidate cho `-ListInstalled` và `-TargetW3u`; chỉ chọn Script E
 - EDZ lỗi không làm hỏng danh sách; Tool hiển thị lý do và vẫn dùng API nhập.
 - Mặc định: cập nhật + thêm mới; nhận dạng theo mã hàng; tự dò field-mapping scheme.
 
-### Xuất EDZ — giữ nguyên v0.5.1
-- Cây nhóm kiểu navigator EPLAN; checkbox native; dòng đã chọn in đậm.
-- Panel chi tiết như EPLAN Overview; nháy đúp để copy.
-- Xuất một file EDZ hoặc mỗi part một file; tên file tự động theo mã sản phẩm.
-- Chế độ **Theo loại bản ghi (như EPLAN)** cho Parts, Accessory list/placement, Drilling pattern, Connection point pattern, Customer/Manufacturer/Supplier.
+### Xuất EDZ — cây đủ 7 nhánh như Parts Management (v0.7.2)
+- Cây nhóm kiểu navigator EPLAN: `Parts (N)` → `Accessory list` → `Accessory placement` → `Drilling pattern` → `Connection point pattern` → `Customer` → `Manufacturer / supplier`; checkbox native; dòng đã chọn in đậm.
+- Tick được cả part lẫn 6 loại bản ghi; nhãn địa chỉ dạng `ShortName (LongName)` (`ABB (ABB)`, `ETN (Eaton)`); panel chi tiết hiện địa chỉ đầy đủ hoặc số vị trí.
+- Xuất một file EDZ trộn part + bản ghi (`ExportPartsDatabaseItems`); EPLAN từ chối thì tự tách `parts.edz` / `*.accessory-lists.edz` / `*.drilling-patterns.edz` / `*.addresses.edz`…
+- `Mỗi part một file`: chỉ xuất part — 6 nhánh bản ghi bị xám và chặn tick.
+- Chế độ **Theo loại bản ghi (như EPLAN)** giữ nguyên (xuất toàn bộ theo loại đã tick).
 
 ### Data Portal
 - Nút **Data Portal** trong nhóm **Eplan Cloud** của tab Tool Oumijia; nhóm **Quản lý EDZ** không còn nút Portal trùng.
@@ -52,7 +53,7 @@ Eplan Cloud: bảy lệnh native, gồm một Data Portal
 
 ## Bắt đầu nhanh
 
-1. Chỉ dùng gói **pre-release v0.7.1** trên máy thử nghiệm chấp nhận rủi ro; bản v0.6.0 giữ nguyên như lần phát hành trước. Build theo [docs/BUILD.md](docs/BUILD.md).
+1. Chỉ dùng gói **pre-release v0.7.2** trên máy thử nghiệm chấp nhận rủi ro; bản v0.6.0 giữ nguyên như lần phát hành trước. Build theo [docs/BUILD.md](docs/BUILD.md).
 2. Đóng EPLAN → `Install-Tool-Oumijia.bat -ListInstalled`, chọn target qua `-TargetW3u` khi có nhiều bản.
 3. Mở EPLAN → ribbon **Tool Oumijia**.
 4. Test trên database test trước khi nhập database chính.
@@ -63,7 +64,8 @@ Chi tiết: [docs/INSTALL.md](docs/INSTALL.md) · [docs/USER-GUIDE-vi.md](docs/U
 
 ```powershell
 dotnet build src/Oumijia.EplanAddIn/Oumijia.EplanAddIn.csproj -c Release `
-  -p:EplanApiDir="C:\Program Files\EPLAN\Platform\2022.0.3\Bin"
+  -p:EplanApiDir="C:\Program Files\EPLAN\Platform\2022.0.3\Bin" `
+  -p:EplanApi2022=true
 
 # Chỉ sau khi build mới, bổ sung release notes và đủ UAT:
 powershell -ExecutionPolicy Bypass -File tools/pack.ps1 -Version X.Y.Z
