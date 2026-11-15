@@ -1,6 +1,6 @@
-﻿# Hướng dẫn sử dụng — Tool Oumijia (v0.7.2)
+﻿# Hướng dẫn sử dụng — Tool Oumijia (v0.7.3)
 
-> **Phiên bản hiện tại: v0.7.2 (pre-release).** Xuất EDZ có đủ 7 nhánh như Parts Management (part + 6 loại bản ghi). Script Edition và shared runtime mới **chưa GUI UAT trên Education 2026.0.3**; Add-in 2026 không có. Add-in 2022.0.3 đã GUI UAT giao diện; **nhập thật vào Parts Database chưa được test** — luôn dùng database test. Xem [INSTALL.md](INSTALL.md).
+> **Phiên bản hiện tại: v0.7.3 (pre-release).** Xuất EDZ có đủ 7 nhánh như Parts Management (part + 6 loại bản ghi), mở dialog ở trạng thái co gọn và chỉ bung khi gõ Tìm. Script Edition và shared runtime mới **chưa GUI UAT trên Education 2026.0.3**; Add-in 2026 không có. Add-in 2022.0.3 đã GUI UAT giao diện; **nhập thật vào Parts Database chưa được test** — luôn dùng database test. Xem [INSTALL.md](INSTALL.md).
 
 Ribbon **Tool Oumijia** gồm:
 
@@ -62,6 +62,7 @@ Cây có đúng 7 nhánh như **Parts Management** của EPLAN, theo thứ tự:
 | `Manufacturer / supplier (N)` | Hãng / nhà cung cấp — nhãn `ShortName (LongName)`, ví dụ `ABB (ABB)`, `ETN (Eaton)` |
 
 Nhánh nào EPLAN không đọc được sẽ không hiện; số trong ngoặc là số mục tìm thấy (đã áp bộ lọc Tìm).
+Khi mở dialog, cây **co gọn** (chỉ 7 nhánh cấp 1); bấm `+` để mở nhánh. Gõ ô **Tìm** thì cây tự bung toàn bộ để thấy kết quả; xóa từ khóa thì cây co lại.
 
 ### 2.1 Xuất mục đã chọn
 

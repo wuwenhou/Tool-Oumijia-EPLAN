@@ -646,16 +646,11 @@ namespace Oumijia.EplanUi
 
             ApplyPerPartGuardToTree();
 
+            // Mở dialog ở trạng thái co gọn (7 nhánh cấp 1). Chỉ bung toàn bộ khi đang tìm kiếm
+            // để thấy ngay kết quả; xóa từ khóa thì RebuildTree dựng lại và tự co.
             if (_searchText.Length > 0)
             {
                 _tree.ExpandAll();
-            }
-            else
-            {
-                foreach (TreeNode top in _tree.Nodes)
-                {
-                    top.Expand();
-                }
             }
 
             UpdateCount();

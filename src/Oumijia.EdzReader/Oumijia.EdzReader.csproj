@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <RootNamespace>Oumijia.EdzReader</RootNamespace>
     <AssemblyName>Oumijia.EdzReader</AssemblyName>
-    <Version>0.7.2</Version>
+    <Version>0.7.3</Version>
     <Authors>wuwenhou</Authors>
     <Company>Tool Oumijia</Company>
     <Product>Tool Oumijia (EPLAN)</Product>

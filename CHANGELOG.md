@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] — 2026-11-15
+
+Sửa thói quen mở dialog **Xuất EDZ**: cây bung hết nhánh ngay khi mở.
+
+### Fixed
+- `ExportEdzForm.RebuildTree`: bỏ tự `Expand()` cả 7 nhánh cấp 1 khi mở dialog — cây giờ co gọn (Parts / Accessory list / Accessory placement / Drilling pattern / Connection point pattern / Customer / Manufacturer / supplier). Chỉ `ExpandAll()` khi đang gõ ô **Tìm** để thấy ngay kết quả; xóa từ khóa thì cây tự co lại.
+- Không đổi logic tick, xuất EDZ, Nhập EDZ hay chế độ "Theo loại bản ghi".
+
+### Verified
+- Build `net48` API 2022.0.3: 0 warning / 0 error; deploy `%APPDATA%\Tool Oumijia\AddIn\2022` (backup `.bak-20261115`).
+
 ## [0.7.2] — 2026-11-15
 
 Mở rộng **Xuất EDZ**: cây chọn giờ có đủ 7 nhánh như **Parts Management** của EPLAN, không chỉ part.
