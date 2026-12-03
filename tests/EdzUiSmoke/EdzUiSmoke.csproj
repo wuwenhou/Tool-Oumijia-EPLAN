@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Oumijia.EdzReader\Oumijia.EdzReader.csproj" />
+    <Compile Include="..\..\src\Oumijia.EplanUi\Ui\EdzDialogStyle.cs" Link="EdzDialogStyle.cs" />
+    <Compile Include="..\..\src\Oumijia.EplanUi\Ui\EdzTheme.cs" Link="EdzTheme.cs" />
+    <Compile Include="..\..\src\Oumijia.EplanUi\Ui\EdzPreviewPanel.cs" Link="EdzPreviewPanel.cs" />
+    <Compile Include="..\..\src\Oumijia.EplanUi\Ui\EdzPreviewImages.cs" Link="EdzPreviewImages.cs" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Xml.Linq" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

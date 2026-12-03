@@ -4,8 +4,8 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.7.3'
-$sourceLabel = 'feature/wix-msi-installer (v0.7.3 pre-release candidate)'
+$version = '0.8.0'
+$sourceLabel = 'feature/edz-ui-v0.8.0 (v0.8.0 candidate)'
 $buildDir = Join-Path $root 'src\Oumijia.EplanAddIn\bin\Release\net48'
 $requiredDlls = @(
     'Oumijia.EplAddin.EDZ.dll', 'Oumijia.EplanUi.dll',

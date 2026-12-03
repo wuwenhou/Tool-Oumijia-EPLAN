@@ -1,0 +1,96 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Threading;
+using Oumijia.EplanUi;
+
+internal static class Program
+{
+    private static void Assert(bool condition, string name)
+    {
+        if (!condition) throw new Exception("FAIL " + name);
+        Console.WriteLine("PASS " + name);
+    }
+
+    private static byte[] MakeImage(Color color)
+    {
+        using (var b = new Bitmap(32, 32))
+        using (var g = Graphics.FromImage(b))
+        using (var ms = new MemoryStream())
+        {
+            g.Clear(color);
+            b.Save(ms, ImageFormat.Png);
+            return ms.ToArray();
+        }
+    }
+
+    private static void Add(ZipArchive z, string key, byte[] bytes)
+    {
+        using (var s = z.CreateEntry(key).Open()) s.Write(bytes, 0, bytes.Length);
+    }
+
+    private static void CheckImages(List<Image> items, Color expected, string name)
+    {
+        try
+        {
+            Assert(items.Count == 1, name + " count");
+            var pixel = ((Bitmap)items[0]).GetPixel(16, 16);
+            Assert(pixel.ToArgb() == expected.ToArgb(), name + " correct image");
+        }
+        finally { foreach (var image in items) image.Dispose(); }
+    }
+
+    private static void CheckEmpty(List<Image> items, string name)
+    {
+        try { Assert(items.Count == 0, name); }
+        finally { foreach (var image in items) image.Dispose(); }
+    }
+
+    [STAThread]
+    private static int Main()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "oumijia-preview-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string local = Path.Combine(dir, "test.png");
+            File.WriteAllBytes(local, MakeImage(Color.Red));
+            CheckImages(EdzPreviewImages.FromLocalFile(local, CancellationToken.None), Color.Red, "local raster");
+            string archive = Path.Combine(dir, "synthetic.edz");
+            string manifest = "<manifest><packages>" +
+                "<package type='part' key='A'><item type='partxml' name='part' locator='a.part.xml'/><item type='picture' locator='a.png'/></package>" +
+                "<package type='part' key='B'><item type='partxml' name='part' locator='b.part.xml'/><item type='picture' locator='b.png'/></package>" +
+                "<package type='part' key='C'><item type='partxml' name='part' locator='c.part.xml'/><item type='picture' locator='broken.png'/></package>" +
+                "</packages></manifest>";
+            using (var fs = File.Create(archive))
+            using (var z = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                Add(z, "manifest.xml", Encoding.UTF8.GetBytes(manifest));
+                Add(z, "items/partxml/a.part.xml", Encoding.UTF8.GetBytes("<part/>"));
+                Add(z, "items/partxml/b.part.xml", Encoding.UTF8.GetBytes("<part/>"));
+                Add(z, "items/partxml/c.part.xml", Encoding.UTF8.GetBytes("<part/>"));
+                Add(z, "items/picture/a.png", MakeImage(Color.Red));
+                Add(z, "items/picture/b.png", MakeImage(Color.Blue));
+                Add(z, "items/picture/broken.png", new byte[30]);
+            }
+            CheckImages(EdzPreviewImages.FromArchive(archive, "A", "items/partxml/a.part.xml", CancellationToken.None), Color.Red, "part A");
+            CheckImages(EdzPreviewImages.FromArchive(archive, "B", "items/partxml/b.part.xml", CancellationToken.None), Color.Blue, "part B");
+            CheckEmpty(EdzPreviewImages.FromArchive(archive, "A", "items/partxml/b.part.xml", CancellationToken.None), "mismatched package/XML");
+            CheckEmpty(EdzPreviewImages.FromArchive(archive, "C", "items/partxml/c.part.xml", CancellationToken.None), "corrupt image");
+            CheckEmpty(EdzPreviewImages.FromArchive(archive, "missing", "items/partxml/a.part.xml", CancellationToken.None), "missing part");
+            CheckEmpty(EdzPreviewImages.FromArchive(archive, "A", "items/partxml/a.part.xml", new CancellationToken(true)), "cancelled");
+            var big = MakeImage(Color.Red);
+            big[16] = 0x7f; big[17] = 0xff; big[18] = 0xff; big[19] = 0xff;
+            File.WriteAllBytes(local, big);
+            CheckEmpty(EdzPreviewImages.FromLocalFile(local, CancellationToken.None), "oversize raster header");
+            Console.WriteLine("PASS all synthetic preview tests; no EPLAN API used.");
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { Directory.Delete(dir, true); }
+    }
+}

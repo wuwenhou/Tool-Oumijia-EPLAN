@@ -1,0 +1,27 @@
+name: EDZ UI component checks
+on:
+  push:
+    branches: [feature/edz-ui-v0.8.0]
+    paths:
+      - 'src/Oumijia.EplanUi/Ui/**'
+      - 'src/Oumijia.EdzReader/**'
+      - 'tests/EdzUiSmoke/**'
+      - '.github/workflows/edz-ui-checks.yml'
+permissions:
+  contents: read
+jobs:
+  component-tests:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile shared UI components and test synthetic preview
+        shell: pwsh
+        run: |
+          dotnet build tests/EdzUiSmoke/EdzUiSmoke.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./tests/EdzUiSmoke/bin/Release/net48/EdzUiSmoke.exe
+          exit $LASTEXITCODE
