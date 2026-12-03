@@ -45,7 +45,8 @@ namespace Oumijia.EplanUi
             row.Controls.Add(light, 1, 0);
             row.Controls.Add(dark, 2, 0);
             header.Controls.Add(row);
-            row.BringToFront();
+            // Docking is processed in reverse z-order: header must be first at top.
+            row.SendToBack();
 
             Action<bool> apply = value =>
             {
