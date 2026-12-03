@@ -173,7 +173,7 @@ namespace Oumijia.EplanUi
 
             EdzDialogStyle.ApplyLog(_log);
 
-            bottomPanel.Controls.Add(_log);
+            bottomPanel.Controls.Add(EdzDialogStyle.WrapLog(_log));
             bottomPanel.Controls.Add(actionPanel);
 
             Controls.Add(_split);

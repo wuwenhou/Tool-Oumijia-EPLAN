@@ -105,16 +105,16 @@ namespace Oumijia.EplanUi
             _dbLabel.Text = "Parts Database: …";
             EdzDialogStyle.ApplyHeader(_dbLabel);
 
-            var searchRow = new FlowLayoutPanel
+            var searchRow = new TableLayoutPanel
             {
-                Dock = DockStyle.Top,
-                Height = 34,
-                WrapContents = false,
+                Dock = DockStyle.Top, Height = 34, ColumnCount = 2, RowCount = 1,
                 Padding = new Padding(0, 4, 0, 0)
             };
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
             var lblSearch = new Label { Text = "Tìm:", AutoSize = true, Margin = new Padding(0, 7, 4, 0) };
-            _searchBox.Width = 240;
+            _searchBox.Dock = DockStyle.Fill;
             _searchBox.Margin = new Padding(0, 4, 8, 0);
 
             _btnSelectAll.Text = "Chọn tất cả";
@@ -133,11 +133,8 @@ namespace Oumijia.EplanUi
             EdzDialogStyle.ApplyToolbarButton(_btnClear);
             EdzDialogStyle.ApplyToolbarButton(_btnFromPartsMgmt);
 
-            searchRow.Controls.Add(lblSearch);
-            searchRow.Controls.Add(_searchBox);
-            searchRow.Controls.Add(_btnSelectAll);
-            searchRow.Controls.Add(_btnClear);
-            searchRow.Controls.Add(_btnFromPartsMgmt);
+            searchRow.Controls.Add(lblSearch, 0, 0);
+            searchRow.Controls.Add(_searchBox, 1, 0);
 
             EdzDialogStyle.ApplyHint(_hintLabel);
             _hintLabel.Text = "Mẹo: tick ô vuông trước mỗi mục để chọn; tick nhóm = chọn cả nhánh · bấm dòng để xem chi tiết.";
@@ -219,14 +216,15 @@ namespace Oumijia.EplanUi
 
             EdzDialogStyle.ApplyLog(_log);
 
-            _bottomPanel.Controls.Add(_log);
+            _bottomPanel.Controls.Add(EdzDialogStyle.WrapLog(_log));
             _bottomPanel.Controls.Add(actionPanel);
             _bottomPanel.Controls.Add(_outputGroup);
 
             Controls.Add(_split);
             Controls.Add(_bottomPanel);
             Controls.Add(topPanel);
-            EdzTheme.Attach(this, topPanel, _dbLabel, _exportButton, ApplyPerPartGuardToTree);
+            EdzTheme.Attach(this, topPanel, _dbLabel, _exportButton, ApplyPerPartGuardToTree,
+                _btnSelectAll, _btnClear, _btnFromPartsMgmt);
 
             // ----- tìm kiếm (debounce)
             _searchTimer.Interval = 250;

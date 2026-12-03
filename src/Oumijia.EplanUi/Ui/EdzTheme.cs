@@ -31,10 +31,12 @@ namespace Oumijia.EplanUi
             catch { /* preference failure must not block EDZ operations */ }
         }
 
-        internal static void Attach(Form form, Panel header, Label title, Button primary, Action refreshTree)
+        internal static void Attach(Form form, Panel header, Label title, Button primary, Action refreshTree, params Button[] toolbar)
         {
-            var row = new TableLayoutPanel { Dock = DockStyle.Top, Height = 32, ColumnCount = 3, RowCount = 1 };
+            var row = new TableLayoutPanel { Dock = DockStyle.Top, Height = 36, ColumnCount = 3 + toolbar.Length, RowCount = 1 };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foreach (Button action in toolbar)
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, action.Width + 4));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
             var light = new Button { Text = "☀ Sáng", Dock = DockStyle.Fill, Margin = new Padding(2) };
@@ -42,8 +44,15 @@ namespace Oumijia.EplanUi
             title.Dock = DockStyle.Fill;
             title.TextAlign = ContentAlignment.MiddleLeft;
             row.Controls.Add(title, 0, 0);
-            row.Controls.Add(light, 1, 0);
-            row.Controls.Add(dark, 2, 0);
+            title.AutoEllipsis = true;
+            for (int i = 0; i < toolbar.Length; i++)
+            {
+                toolbar[i].Dock = DockStyle.Fill;
+                toolbar[i].Margin = new Padding(2);
+                row.Controls.Add(toolbar[i], i + 1, 0);
+            }
+            row.Controls.Add(light, toolbar.Length + 1, 0);
+            row.Controls.Add(dark, toolbar.Length + 2, 0);
             header.Controls.Add(row);
             // Docking is processed in reverse z-order: header must be first at top.
             row.SendToBack();
@@ -58,7 +67,7 @@ namespace Oumijia.EplanUi
                 {
                     Paint(form, value);
                     PaintAccent(value ? dark : light);
-                    PaintAccent(primary);
+                    PaintPrimary(primary);
                     if (refreshTree != null) refreshTree();
                     form.Invalidate(true);
                 }
@@ -67,8 +76,20 @@ namespace Oumijia.EplanUi
             light.Click += (s, e) => { apply(false); Save(false); };
             dark.Click += (s, e) => { apply(true); Save(true); };
             // Repaint on reopening, without rebuilding controls or clearing selections.
+            primary.EnabledChanged += (s, e) => PaintPrimary(primary);
             apply(ReadDark());
             form.Activated += (s, e) => apply(ReadDark());
+        }
+
+        private static void PaintPrimary(Button button)
+        {
+            PaintAccent(button);
+            if (!button.Enabled && button.Parent != null)
+            {
+                button.BackColor = button.Parent.BackColor;
+                button.ForeColor = SystemColors.GrayText;
+                button.FlatAppearance.BorderColor = SystemColors.GrayText;
+            }
         }
 
         private static void PaintAccent(Button button)
@@ -95,6 +116,21 @@ namespace Oumijia.EplanUi
 
             if (control is TreeView || control is ListView || control is TextBoxBase || control is ListBox)
                 control.BackColor = surface;
+            if (control is PictureBox) control.BackColor = Color.White;
+            var list = control as ListView;
+            if (list != null && list.View == View.Details)
+            {
+                list.DrawColumnHeader -= DrawColumn;
+                list.DrawItem -= DrawRow;
+                list.DrawSubItem -= DrawCell;
+                list.OwnerDraw = dark;
+                if (dark)
+                {
+                    list.DrawColumnHeader += DrawColumn;
+                    list.DrawItem += DrawRow;
+                    list.DrawSubItem += DrawCell;
+                }
+            }
             var button = control as Button;
             if (button != null)
             {
@@ -114,12 +150,39 @@ namespace Oumijia.EplanUi
             if (tree != null)
                 foreach (TreeNode node in tree.Nodes) ResetNode(node, text);
             foreach (Control child in control.Controls) Paint(child, dark);
+            var preview = control as EdzPreviewPanel;
+            if (preview != null) preview.RefreshSelectionStyle();
         }
 
         private static void ResetNode(TreeNode node, Color color)
         {
             node.ForeColor = color;
             foreach (TreeNode child in node.Nodes) ResetNode(child, color);
+        }
+
+        private static void DrawColumn(object sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            using (var brush = new SolidBrush(Color.FromArgb(48, 52, 58)))
+                e.Graphics.FillRectangle(brush, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, ((ListView)sender).Font,
+                Rectangle.Inflate(e.Bounds, -5, 0), DarkHeading,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        }
+
+        private static void DrawRow(object sender, DrawListViewItemEventArgs e)
+        {
+            if (((ListView)sender).View != View.Details) e.DrawDefault = true;
+        }
+
+        private static void DrawCell(object sender, DrawListViewSubItemEventArgs e)
+        {
+            var list = (ListView)sender;
+            Color back = e.Item.Selected ? Color.FromArgb(38, 82, 135) : list.BackColor;
+            using (var brush = new SolidBrush(back)) e.Graphics.FillRectangle(brush, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, list.Font, Rectangle.Inflate(e.Bounds, -4, 0),
+                list.ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (e.Item.Focused && e.Item.Selected && list.Focused)
+                ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds);
         }
 
         private static void DrawTab(object sender, DrawItemEventArgs e)

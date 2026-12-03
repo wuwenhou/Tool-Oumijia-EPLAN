@@ -143,6 +143,11 @@ namespace Oumijia.EplanUi
             if (_images.Count > 0) SelectImage(_images[0]);
         }
 
+        internal void RefreshSelectionStyle()
+        {
+            if (_main.Image != null) SelectImage(_main.Image);
+        }
+
         private void SelectImage(Image image)
         {
             _main.Image = image;

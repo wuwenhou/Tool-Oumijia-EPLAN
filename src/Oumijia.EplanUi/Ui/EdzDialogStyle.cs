@@ -33,7 +33,7 @@ namespace Oumijia.EplanUi
         {
             form.Text = title;
             form.ClientSize = new Size(1120, 780);
-            form.MinimumSize = new Size(940, 640);
+            form.MinimumSize = new Size(980, 720);
             form.StartPosition = FormStartPosition.CenterScreen;
             form.Font = UiFont;
         }
@@ -118,6 +118,16 @@ namespace Oumijia.EplanUi
             log.ScrollBars = ScrollBars.Both;
             log.WordWrap = false;
             log.Font = LogFont;
+        }
+
+        public static Control WrapLog(TextBox log)
+        {
+            var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 2, 8, 8) };
+            var caption = new Label { Text = "Nhật ký (Kết quả)" };
+            ApplyCaption(caption);
+            panel.Controls.Add(log);
+            panel.Controls.Add(caption);
+            return panel;
         }
 
         public static void AdjustDetailsColumns(ListView details)
