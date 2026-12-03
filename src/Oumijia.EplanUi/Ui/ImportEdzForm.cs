@@ -25,6 +25,7 @@ namespace Oumijia.EplanUi
         private readonly SplitContainer _split = new SplitContainer();
         private readonly Label _detailsHeader = new Label();
         private readonly ListView _details = new ListView();
+        private readonly EdzPreviewPanel _preview = new EdzPreviewPanel();
         private readonly Label _status = new Label();
         private readonly Dictionary<string, ImportItem> _items =
             new Dictionary<string, ImportItem>(StringComparer.OrdinalIgnoreCase);
@@ -46,7 +47,7 @@ namespace Oumijia.EplanUi
 
         private void BuildUi()
         {
-            Panel topPanel = new Panel { Dock = DockStyle.Top, Height = 96, Padding = new Padding(8, 6, 8, 0) };
+            Panel topPanel = new Panel { Dock = DockStyle.Top, Height = 104, Padding = new Padding(8, 6, 8, 0) };
             Label label = new Label
             {
                 Text = "Các gói EDZ cần nhập"
@@ -104,7 +105,7 @@ namespace Oumijia.EplanUi
             EdzDialogStyle.ApplyHint(hint);
             topPanel.Controls.Add(hint);
             topPanel.Controls.Add(buttonFlow);
-            topPanel.Controls.Add(label);
+            // Title and Sáng/Tối controls share a dedicated header row.
 
             EdzDialogStyle.ApplyTree(_tree);
             _tree.Dock = DockStyle.Fill;
@@ -131,7 +132,7 @@ namespace Oumijia.EplanUi
             EdzDialogStyle.ApplyDetails(_details);
             _details.DoubleClick += OnDetailsDoubleClick;
 
-            detailPanel.Controls.Add(_details);
+            detailPanel.Controls.Add(EdzPreviewPanel.BuildTabs(_preview, _details));
             detailPanel.Controls.Add(_detailsHeader);
 
             _split.Dock = DockStyle.Fill;
@@ -178,6 +179,7 @@ namespace Oumijia.EplanUi
             Controls.Add(_split);
             Controls.Add(bottomPanel);
             Controls.Add(topPanel);
+            EdzTheme.Attach(this, topPanel, label, _startButton, null);
         }
 
         protected override void OnShown(EventArgs e)
@@ -189,7 +191,7 @@ namespace Oumijia.EplanUi
                 _split.Panel2MinSize = 360;
             }
             catch { /* giữ mặc định nếu form chưa đủ rộng */ }
-            try { _split.SplitterDistance = Math.Max(380, (int)(_split.Width * 0.54)); }
+            try { _split.SplitterDistance = Math.Max(380, (int)(_split.Width * 0.43)); }
             catch { /* giữ mặc định */ }
             AdjustDetailsColumns();
         }
@@ -413,6 +415,7 @@ namespace Oumijia.EplanUi
 
         private void ShowDetails(TreeNode node)
         {
+            _preview.Clear(node == null ? "Chọn một mục để xem hình ảnh." : "Chưa có hình ảnh được xác minh cho mục này.");
             _details.BeginUpdate();
             try
             {

@@ -49,6 +49,7 @@ namespace Oumijia.EplanUi
         private readonly TreeView _tree = new TreeView();
         private readonly Label _detailsHeader = new Label();
         private readonly ListView _details = new ListView();
+        private readonly EdzPreviewPanel _preview = new EdzPreviewPanel();
         private SplitContainer _split;
 
         // ----- tùy chọn xuất
@@ -99,7 +100,7 @@ namespace Oumijia.EplanUi
         private void BuildUi()
         {
             // ----- hàng trên
-            var topPanel = new Panel { Dock = DockStyle.Top, Height = 96, Padding = new Padding(8, 6, 8, 0) };
+            var topPanel = new Panel { Dock = DockStyle.Top, Height = 104, Padding = new Padding(8, 6, 8, 0) };
 
             _dbLabel.Text = "Parts Database: …";
             EdzDialogStyle.ApplyHeader(_dbLabel);
@@ -143,7 +144,7 @@ namespace Oumijia.EplanUi
 
             topPanel.Controls.Add(_hintLabel);
             topPanel.Controls.Add(searchRow);
-            topPanel.Controls.Add(_dbLabel);
+            // Title and Sáng/Tối controls share a dedicated header row.
 
             // ----- giữa: cây | chi tiết
             EdzDialogStyle.ApplyTree(_tree);
@@ -168,7 +169,7 @@ namespace Oumijia.EplanUi
             listPanel.Controls.Add(listCaption);
 
             var detailPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 8, 10, 8) };
-            detailPanel.Controls.Add(_details);
+            detailPanel.Controls.Add(EdzPreviewPanel.BuildTabs(_preview, _details));
             detailPanel.Controls.Add(_detailsHeader);
 
             _split = new SplitContainer
@@ -225,6 +226,7 @@ namespace Oumijia.EplanUi
             Controls.Add(_split);
             Controls.Add(_bottomPanel);
             Controls.Add(topPanel);
+            EdzTheme.Attach(this, topPanel, _dbLabel, _exportButton, ApplyPerPartGuardToTree);
 
             // ----- tìm kiếm (debounce)
             _searchTimer.Interval = 250;
@@ -251,7 +253,8 @@ namespace Oumijia.EplanUi
         {
             _outputGroup.Dock = DockStyle.Top;
             _outputGroup.Height = 158;
-            _outputGroup.Text = "Cách xuất";
+            _outputGroup.Text = "Cách xuất — Phạm vi và tệp đầu ra";
+            _outputGroup.Padding = new Padding(8, 4, 8, 4);
 
             // ----- hàng "phạm vi"
             var scopeFlow = new FlowLayoutPanel
@@ -262,7 +265,7 @@ namespace Oumijia.EplanUi
                 Padding = new Padding(6, 2, 0, 0)
             };
 
-            var lblScope = new Label { Text = "Phạm vi:", AutoSize = true, Margin = new Padding(0, 5, 4, 0) };
+            var lblScope = new Label { Text = "1. Phạm vi xuất:", AutoSize = true, Margin = new Padding(0, 5, 4, 0) };
             _rbTree.Text = "Mục đã chọn trên cây";
             _rbTree.AutoSize = true;
             _rbTree.Checked = true;
@@ -314,7 +317,7 @@ namespace Oumijia.EplanUi
             targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
             targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
 
-            _rbSingle.Text = "Một tệp EDZ (vào thư mục):";
+            _rbSingle.Text = "2. Một tệp EDZ (vào thư mục):";
             _rbSingle.AutoSize = true;
             _rbSingle.Checked = true;
             _rbSingle.Anchor = AnchorStyles.Left;
@@ -364,8 +367,8 @@ namespace Oumijia.EplanUi
             // mong muốn từ trên xuống: scopeFlow, recordsPanel, recordsHint, targetLayout.
             // Dock=Top: control thêm SAU nằm TRÊN → thêm ngược thứ tự hiển thị.
             _outputGroup.Controls.Add(targetLayout);
-            _outputGroup.Controls.Add(_recordsHint);
             _outputGroup.Controls.Add(_recordsPanel);
+            _outputGroup.Controls.Add(_recordsHint);
             _outputGroup.Controls.Add(scopeFlow);
         }
 
@@ -413,7 +416,7 @@ namespace Oumijia.EplanUi
             }
             try
             {
-                _split.SplitterDistance = Math.Max(380, (int)(_split.Width * 0.54));
+                _split.SplitterDistance = Math.Max(380, (int)(_split.Width * 0.43));
             }
             catch
             {
@@ -982,6 +985,7 @@ namespace Oumijia.EplanUi
 
         private void ShowDetails(TreeNode node)
         {
+            _preview.Clear(node == null ? "Chọn một mục để xem hình ảnh." : "Chưa có hình ảnh được xác minh cho mục này.");
             _details.BeginUpdate();
             try
             {
