@@ -1,0 +1,52 @@
+name: Publish verified MSI candidate
+on:
+  push:
+    branches: [release/v0.7.3-msi.1]
+    paths: ['.github/workflows/publish-msi-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-v0.7.3-msi.1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8e7eb8f6d8c60470cd84eb5f25f55cc853f120ef
+          persist-credentials: false
+      - name: Verify exact VM-tested MSI
+        run: |
+          set -eu
+          printf '%s  %s\n' '31a93e491ef2858cc1a359e1f487ce967ab3a7efe98cb883cbe8ba60ad88e6d0' 'artifacts/MSI/Tool-Oumijia-Setup.msi' | sha256sum -c -
+          test "$(stat -c %s artifacts/MSI/Tool-Oumijia-Setup.msi)" = 1785856
+      - name: Publish candidate release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if gh release view v0.7.3-msi.1 --repo wuwenhou/Tool-Oumijia-EPLAN >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite.'
+            exit 1
+          fi
+          cat > RELEASE-NOTES.tmp <<'RELEASE_NOTES'
+          # Tool Oumijia v0.7.3 — MSI Preview 1
+          
+          Bộ cài Windows x64 tự đăng ký Add-in, không cần chạy BAT. Chỉ dành cho **EPLAN Electric P8 2022.0.3**. Đóng EPLAN trước khi cài, chạy MSI và mở lại EPLAN. Không dùng trên các phiên bản khác; không ghi đè cài đặt cũ chưa xác minh.
+          
+          Theo báo cáo OpenCode trên VM: clean install, ribbon, self-test, registration read-back, repair, uninstall, reinstall và chặn cài khi EPLAN đang mở đều PASS. Chủ dự án xác nhận nhập/xuất EDZ OK. Upgrade/downgrade chưa kiểm thử, rollback MSI toàn phần chưa kiểm thử, CI build nguồn thiếu EPLAN API. Đây là **pre-release**, không phải stable. Native Data Portal login/download chưa xác minh. Bản MSI lấy đúng binary đã lưu từ VM, không build lại trên CI.
+          
+          SHA-256: `31A93E491EF2858CC1A359E1F487CE967AB3A7EFE98CB883CBE8BA60AD88E6D0`
+          
+          [Verification report](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/blob/8e7eb8f6d8c60470cd84eb5f25f55cc853f120ef/artifacts/MSI/VERIFICATION-REPORT.md) · [Task #3](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/issues/3)
+          RELEASE_NOTES
+          gh release create v0.7.3-msi.1 \
+            artifacts/MSI/Tool-Oumijia-Setup.msi \
+            artifacts/MSI/Tool-Oumijia-Setup.msi.sha256 \
+            --repo wuwenhou/Tool-Oumijia-EPLAN \
+            --target 8e7eb8f6d8c60470cd84eb5f25f55cc853f120ef \
+            --title 'Tool Oumijia (EPLAN) v0.7.3 - MSI Preview 1' \
+            --notes-file RELEASE-NOTES.tmp \
+            --prerelease --latest=false
