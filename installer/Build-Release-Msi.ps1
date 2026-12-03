@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $work=Join-Path $env:RUNNER_TEMP 'oumijia-msi'
 New-Item -ItemType Directory -Path $work | Out-Null
 $zip=Join-Path $work 'release.zip'
@@ -16,19 +16,22 @@ $ids=New-Object 'System.Collections.Generic.List[string]'
 function Esc([string]$s){[Security.SecurityElement]::Escape($s)}
 function Token([string]$s){
  $sha=[Security.Cryptography.SHA256]::Create()
- try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($s.ToLowerInvariant())))).Replace('-','').Substring(0,24)}finally{$sha.Dispose()}
+ try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($s.ToLowerInvariant())))).Replace('-','').Substring(0,32)}finally{$sha.Dispose()}
 }
 function Emit([string]$path,[string]$rel,[string]$id,[string]$name){
  $lines=New-Object 'System.Collections.Generic.List[string]'
  $lines.Add('<Directory Id="'+$id+'" Name="'+(Esc $name)+'">')
+ $first=$true
  foreach($file in (Get-ChildItem -LiteralPath $path -File | Sort-Object Name)){
   $token=Token ($rel+'/'+$file.Name)
   $cid='C'+$token;$fid='F'+$token;$ids.Add($cid)
-  $lines.Add('<Component Id="'+$cid+'" Guid="*"><File Id="'+$fid+'" Source="'+(Esc $file.FullName)+'" />')
+  $guid=[guid]::ParseExact((Token ('oumijia-msi051-preview/component/'+$rel+'/'+$file.Name)),'N').ToString('D')
+  $lines.Add('<Component Id="'+$cid+'" Guid="'+$guid+'"><File Id="'+$fid+'" Source="'+(Esc $file.FullName)+'" />')
   $lines.Add('<RegistryValue Root="HKCU" Key="Software\Oumijia\MSI051Preview\Files" Name="'+$token+'" Type="integer" Value="1" KeyPath="yes" />')
   if($file.Name -eq 'Activate-Release.bat'){
    $lines.Add('<Shortcut Id="ActivateShortcut" Directory="ProgramMenuFolder" Name="Tool Oumijia - Activate in EPLAN (Preview)" Target="[SystemFolder]cmd.exe" Arguments="/c &quot;&quot;[INSTALLFOLDER]Activate-Release.bat&quot;&quot;" WorkingDirectory="INSTALLFOLDER" />')
   }
+  if($first){$lines.Add('<RemoveFolder Id="R'+$id+'" On="uninstall" />');$first=$false}
   $lines.Add('</Component>')
  }
  foreach($dir in (Get-ChildItem -LiteralPath $path -Directory | Sort-Object Name)){
