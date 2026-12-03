@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$TargetW3u,
-    [ValidateSet('Stage','Finalize','Rollback')][string]$Phase = 'Stage'
+    [ValidateSet('Stage','Finalize','Repair','Uninstall','Rollback')][string]$Phase = 'Stage'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -198,11 +198,51 @@ if ($Phase -eq 'Stage') {
 
 if (-not (Test-Path -LiteralPath $stateFile -PathType Leaf)) { throw 'No staged 2022 installation state.' }
 $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
-if ($state.Phase -ne 'Staged' -or $state.TargetW3u -ne $target.W3u -or
+if ($state.TargetW3u -ne $target.W3u -or
     -not (Test-Path -LiteralPath $state.Backup -PathType Container)) { throw 'State/target mismatch; refusing changes.' }
 
+$stagedDll = Join-Path $stageDir $dllName
+$finalDll = Join-Path $finalDir $dllName
+
+function Get-RegisteredDll {
+    if ($state.Phase -eq 'Finalized' -and (Test-Path -LiteralPath $finalDll -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $finalDll -Algorithm SHA256).Hash -eq $state.DllSHA256) { return $finalDll }
+    if (Test-Path -LiteralPath $stagedDll -PathType Leaf) {
+        if ((Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash -ne $state.DllSHA256) {
+            throw 'Staged DLL changed; refuse automatic changes. Inspect manually.'
+        }
+        return $stagedDll
+    }
+    return $null
+}
+
+if ($Phase -eq 'Repair') {
+    $registered = Get-RegisteredDll
+    if ($null -eq $registered) { throw 'No intact 2022 runtime to repair.' }
+    Invoke-Registration -Dll $registered -Operation Register
+    Invoke-Registration -Dll $registered -Operation Verify
+    Invoke-SelfTest
+    Write-Host "REPAIRED 2022 registration: $registered"
+    return
+}
+
+if ($Phase -eq 'Uninstall' -or ($Phase -eq 'Rollback' -and $state.Phase -eq 'Finalized')) {
+    $registered = Get-RegisteredDll
+    if ($null -eq $registered) { throw 'No intact 2022 runtime to unregister; inspect manually.' }
+    Invoke-Registration -Dll $registered -Operation Verify
+    # The in-EPLAN Unregister operation deletes only the Oumijia module/action
+    # keys it owns. No whole-STATION restore here: unrelated settings survive.
+    Invoke-Registration -Dll $registered -Operation Unregister
+    if (Test-Path -LiteralPath $finalDir) { Remove-Item -LiteralPath $finalDir -Recurse -Force }
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    Remove-Item -LiteralPath $stateFile -Force
+    Write-Host 'UNREGISTERED 2022 target only; shared runtime and other EPLAN targets untouched.'
+    return
+}
+
+if ($state.Phase -ne 'Staged') { throw 'State is not Staged; only Repair/Uninstall/Rollback are valid now.' }
+
 if ($Phase -eq 'Rollback') {
-    $stagedDll = Join-Path $stageDir $dllName
     if (-not (Test-Path -LiteralPath $stagedDll -PathType Leaf) -or
         (Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash -ne $state.DllSHA256) {
         throw 'Staged DLL changed; refuse automatic rollback. Inspect manually.'
@@ -216,7 +256,6 @@ if ($Phase -eq 'Rollback') {
     return
 }
 
-$stagedDll = Join-Path $stageDir $dllName
 if (-not (Test-Path -LiteralPath $stagedDll -PathType Leaf) -or
     (Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash -ne $state.DllSHA256 -or
     (Test-Path -LiteralPath $finalDir)) { throw 'Staged DLL hash/state mismatch or final folder already exists.' }

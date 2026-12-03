@@ -1,75 +1,152 @@
-﻿$ErrorActionPreference='Stop'
-$work=Join-Path $env:RUNNER_TEMP 'oumijia-msi'
-New-Item -ItemType Directory -Path $work | Out-Null
-$zip=Join-Path $work 'release.zip'
-Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/wuwenhou/Tool-Oumijia-EPLAN/releases/download/v0.5.1/Tool-Oumijia-v0.5.1.zip' -OutFile $zip
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '55470EE8620C353070379B9C97E6118119584A16620FD8C54021688BD756FF16') { throw 'Release hash mismatch' }
-$payload=Join-Path $work 'payload'
-Expand-Archive -LiteralPath $zip -DestinationPath $payload
-foreach($name in @('Install-Tool-Oumijia.bat','Install-Tool-Oumijia.ps1','addin\Oumijia.EplAddin.EDZ.dll','script\ToolOumijiaScript.cs')) {
- if(-not (Test-Path -LiteralPath (Join-Path $payload $name) -PathType Leaf)){throw "Missing $name"}
+﻿# Builds ONE self-contained, per-user WiX 5.0.2 MSI for Electric P8 2022.0.3.
+# The MSI registers the add-in from INSIDE EPLAN via OumijiaRegister2022.cs,
+# verifies it, and compensates on failure. No BAT step for the end user.
+$ErrorActionPreference = 'Stop'
+
+$root = Split-Path -Parent $PSScriptRoot
+$version = '0.7.3'
+$sourceLabel = 'feature/wix-msi-installer (v0.7.3 pre-release candidate)'
+$buildDir = Join-Path $root 'src\Oumijia.EplanAddIn\bin\Release\net48'
+$requiredDlls = @(
+    'Oumijia.EplAddin.EDZ.dll', 'Oumijia.EplanUi.dll',
+    'Oumijia.EdzReader.dll', 'SharpCompress.dll'
+)
+foreach ($name in $requiredDlls) {
+    if (-not (Test-Path -LiteralPath (Join-Path $buildDir $name) -PathType Leaf)) {
+        throw "Missing $name. Build first: dotnet build src/Oumijia.EplanAddIn/Oumijia.EplanAddIn.csproj -c Release -p:EplanApiDir=`"C:\Program Files\EPLAN\Platform\2022.0.3\Bin`" -p:EplanApi2022=true"
+    }
 }
-if ((Get-FileHash (Join-Path $payload 'addin\Oumijia.EplAddin.EDZ.dll') -Algorithm SHA256).Hash -ne '254F05F62CD9364A2AD0AC1397FD1B70BA26CBA1A327DBC1AEA24FD4A39C6B21') {throw 'DLL hash mismatch'}
-Copy-Item (Join-Path $PSScriptRoot 'Activate-Release.bat') $payload
-Copy-Item (Join-Path $PSScriptRoot 'MSI-README.txt') $payload
-$ids=New-Object 'System.Collections.Generic.List[string]'
-function Esc([string]$s){[Security.SecurityElement]::Escape($s)}
-function Token([string]$s){
- $sha=[Security.Cryptography.SHA256]::Create()
- try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($s.ToLowerInvariant())))).Replace('-','').Substring(0,32)}finally{$sha.Dispose()}
+
+$work = if ($env:RUNNER_TEMP) { Join-Path $env:RUNNER_TEMP 'oumijia-msi' } else { Join-Path $env:TEMP 'oumijia-msi' }
+if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+function Esc([string]$s) { [Security.SecurityElement]::Escape($s) }
+function Token([string]$s) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($s.ToLowerInvariant())))).Replace('-', '').Substring(0, 32)
+    } finally { $sha.Dispose() }
 }
-function Emit([string]$path,[string]$rel,[string]$id,[string]$name){
- $lines=New-Object 'System.Collections.Generic.List[string]'
- $lines.Add('<Directory Id="'+$id+'" Name="'+(Esc $name)+'">')
- $first=$true
- foreach($file in (Get-ChildItem -LiteralPath $path -File | Sort-Object Name)){
-  $token=Token ($rel+'/'+$file.Name)
-  $cid='C'+$token;$fid='F'+$token;$ids.Add($cid)
-  $guid=[guid]::ParseExact((Token ('oumijia-msi051-preview/component/'+$rel+'/'+$file.Name)),'N').ToString('D')
-  $lines.Add('<Component Id="'+$cid+'" Guid="'+$guid+'"><File Id="'+$fid+'" Source="'+(Esc $file.FullName)+'" />')
-  $lines.Add('<RegistryValue Root="HKCU" Key="Software\Oumijia\MSI051Preview\Files" Name="'+$token+'" Type="integer" Value="1" KeyPath="yes" />')
-  if($file.Name -eq 'Activate-Release.bat'){
-   $lines.Add('<Shortcut Id="ActivateShortcut" Directory="ProgramMenuFolder" Name="Tool Oumijia - Activate in EPLAN (Preview)" Target="[SystemFolder]cmd.exe" Arguments="/c &quot;&quot;[INSTALLFOLDER]Activate-Release.bat&quot;&quot;" WorkingDirectory="INSTALLFOLDER" />')
-  }
-  if($first){$lines.Add('<RemoveFolder Id="R'+$id+'" On="uninstall" />');$first=$false}
-  $lines.Add('</Component>')
- }
- foreach($dir in (Get-ChildItem -LiteralPath $path -Directory | Sort-Object Name)){
-  $r=$rel+'/'+$dir.Name
-  $lines.Add((Emit $dir.FullName $r ('D'+(Token $r)) $dir.Name))
- }
- $lines.Add('</Directory>')
- return ($lines -join [Environment]::NewLine)
+
+# --- Payload: only freshly built DLLs, with an explicit source/hash manifest ---
+$payload = Join-Path $work 'install-all\payload\2022'
+New-Item -ItemType Directory -Path $payload -Force | Out-Null
+$manifestRows = New-Object System.Collections.Generic.List[object]
+foreach ($file in (Get-ChildItem -LiteralPath $buildDir -Filter '*.dll' -File | Sort-Object Name)) {
+    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $payload $file.Name) -Force
+    $manifestRows.Add([pscustomobject]@{
+            Name     = $file.Name
+            SHA256   = $hash
+            Source   = $sourceLabel
+            BuiltFor = 'Electric P8 2022.0.3 / net48 / x64'
+        })
 }
-$dirs=Emit $payload '' 'INSTALLFOLDER' 'Oumijia MSI 051 Preview'
-$refs=($ids | ForEach-Object {'<ComponentRef Id="'+$_+'" />'}) -join [Environment]::NewLine
-$license=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'LICENSE')).Replace('\','\\').Replace('{','\{').Replace('}','\}')
-$license=$license.Replace([string][char]13,'').Replace([string][char]10,'\par ')
-$rtf=Join-Path $work 'License.rtf'
-[IO.File]::WriteAllText($rtf,('{\rtf1\ansi '+$license+'}'),[Text.Encoding]::ASCII)
-$xml=@"
+$manifestRows | Export-Csv -LiteralPath (Join-Path $payload 'manifest.sha256.csv') -NoTypeInformation -Encoding UTF8
+
+$scripts = Join-Path $work 'install-all'
+New-Item -ItemType Directory -Path $scripts -Force | Out-Null
+foreach ($name in @('EplanTargets.ps1', 'Install-2022.ps1')) {
+    Copy-Item -LiteralPath (Join-Path $root "tools\install-all\$name") -Destination (Join-Path $scripts $name) -Force
+}
+foreach ($name in @('OumijiaRegister2022.cs', 'OumijiaReadReg.cs')) {
+    Copy-Item -LiteralPath (Join-Path $root "tools\eplan-scripts\$name") -Destination (Join-Path $payload $name) -Force
+}
+foreach ($name in @('Msi-2022.ps1', 'MSI-README.txt', 'R.cmd')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $work $name) -Force
+}
+# Install-2022.ps1 resolves its payload relative to itself: <install-all>\payload\2022.
+if (-not (Test-Path -LiteralPath (Join-Path $payload 'OumijiaRegister2022.cs') -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $payload 'manifest.sha256.csv') -PathType Leaf)) {
+    throw 'Payload layout is invalid for Install-2022.ps1.'
+}
+
+# --- WiX authoring (deterministic component GUIDs, per-user HKCU keypaths) ---
+$ids = New-Object 'System.Collections.Generic.List[string]'
+function Emit([string]$path, [string]$rel, [string]$id, [string]$name) {
+    $lines = New-Object 'System.Collections.Generic.List[string]'
+    $lines.Add('<Directory Id="' + $id + '" Name="' + (Esc $name) + '">')
+    $first = $true
+    foreach ($file in (Get-ChildItem -LiteralPath $path -File | Sort-Object Name)) {
+        $token = Token ('oumijia-msi-2022/' + $rel + '/' + $file.Name)
+        $cid = 'C' + $token; $fid = 'F' + $token; $ids.Add($cid)
+        $guid = [guid]::ParseExact((Token ('oumijia-msi-2022/component/' + $rel + '/' + $file.Name)), 'N').ToString('D')
+        $lines.Add('<Component Id="' + $cid + '" Guid="' + $guid + '"><File Id="' + $fid + '" Source="' + (Esc $file.FullName) + '" />')
+        $lines.Add('<RegistryValue Root="HKCU" Key="Software\Oumijia\MSI2022Candidate\Files" Name="' + $token + '" Type="integer" Value="1" KeyPath="yes" />')
+        if ($first) { $lines.Add('<RemoveFolder Id="R' + $id + '" On="uninstall" />'); $first = $false }
+        $lines.Add('</Component>')
+    }
+    foreach ($dir in (Get-ChildItem -LiteralPath $path -Directory | Sort-Object Name)) {
+        $r = $rel + '/' + $dir.Name
+        $lines.Add((Emit $dir.FullName $r ('D' + (Token $r)) $dir.Name))
+    }
+    $lines.Add('</Directory>')
+    return ($lines -join [Environment]::NewLine)
+}
+
+$dirs = Emit $work '' 'INSTALLFOLDER' 'ToolOumijiaMSI2022'
+$refs = ($ids | ForEach-Object { '<ComponentRef Id="' + $_ + '" />' }) -join [Environment]::NewLine
+$license = [IO.File]::ReadAllText((Join-Path $root 'LICENSE')).Replace('\', '\\').Replace('{', '\{').Replace('}', '\}')
+$license = $license.Replace([string][char]13, '').Replace([string][char]10, '\par ')
+$rtf = Join-Path $work 'License.rtf'
+[IO.File]::WriteAllText($rtf, ('{\rtf1\ansi ' + $license + '}'), [Text.Encoding]::ASCII)
+
+$ps = '[SystemFolder]cmd.exe /c &quot;[INSTALLFOLDER]R.cmd&quot; '
+$exeInstall = $ps + 'Install'
+$exeRepair = $ps + 'Repair'
+$exeUnregister = $ps + 'Uninstall'
+$exeRollback = $ps + 'Rollback'
+$xml = @"
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
- <Package Name="Tool Oumijia EPLAN 0.5.1 - MSI Preview" Manufacturer="Oumijia" Version="0.5.1" Scope="perUser" UpgradeCode="77633EA2-C352-432F-97D9-91E33231394B">
-  <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="Newer MSI already installed." />
+ <Package Name="Tool Oumijia - EPLAN 2022.0.3 candidate" Manufacturer="Oumijia" Version="$version" Scope="perUser" UpgradeCode="3C1D6A74-0E5B-4C2F-9A77-4B5E8D6F1A02">
+  <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Tool Oumijia MSI is already installed." />
   <MediaTemplate EmbedCab="yes" />
+  <Property Id="ARPURLINFOABOUT" Value="https://github.com/wuwenhou/Tool-Oumijia-EPLAN" />
+  <Property Id="ARPCOMMENTS" Value="Candidate. Registers the 2022.0.3 add-in inside EPLAN; verification failures fail the install." />
   <StandardDirectory Id="LocalAppDataFolder">
 $dirs
   </StandardDirectory>
   <StandardDirectory Id="ProgramMenuFolder" />
-  <Feature Id="Complete" Title="Tool Oumijia release files" Level="1">
+  <Feature Id="Complete" Title="Tool Oumijia 2022 payload" Level="1">
 $refs
   </Feature>
   <ui:WixUI Id="WixUI_Minimal" />
   <WixVariable Id="WixUILicenseRtf" Value="$(Esc $rtf)" />
-  <Property Id="ARPURLINFOABOUT" Value="https://github.com/wuwenhou/Tool-Oumijia-EPLAN" />
-  <Property Id="ARPCOMMENTS" Value="Preview. EPLAN activation is separate. MSI removal does not unregister EPLAN." />
+
+  <CustomAction Id="CA_Register2022" Directory="SystemFolder" ExeCommand="$exeInstall" Execute="deferred" Impersonate="yes" Return="check" />
+  <CustomAction Id="CA_Repair2022" Directory="SystemFolder" ExeCommand="$exeRepair" Execute="deferred" Impersonate="yes" Return="check" />
+  <CustomAction Id="CA_Unregister2022" Directory="SystemFolder" ExeCommand="$exeUnregister" Execute="deferred" Impersonate="yes" Return="check" />
+  <CustomAction Id="CA_Rollback2022" Directory="SystemFolder" ExeCommand="$exeRollback" Execute="rollback" Impersonate="yes" Return="ignore" />
+
+  <InstallExecuteSequence>
+   <Custom Action="CA_Unregister2022" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+   <Custom Action="CA_Register2022" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot; AND NOT Installed" />
+   <Custom Action="CA_Repair2022" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot; AND Installed" />
+   <Custom Action="CA_Rollback2022" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+  </InstallExecuteSequence>
  </Package>
 </Wix>
 "@
-$wxs=Join-Path $work 'Package.wxs'
-[IO.File]::WriteAllText($wxs,$xml,[Text.Encoding]::UTF8)
-New-Item -ItemType Directory -Path 'msi-output' -Force | Out-Null
-$msi=Join-Path (Resolve-Path 'msi-output').ProviderPath 'Tool-Oumijia-Setup.msi'
+$wxs = Join-Path $work 'Package.wxs'
+[IO.File]::WriteAllText($wxs, $xml, [Text.Encoding]::UTF8)
+
+# --- Build ---
+$outDir = Join-Path $root 'msi-output'
+New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+$msi = Join-Path $outDir 'Tool-Oumijia-Setup.msi'
 wix build $wxs -arch x64 -ext WixToolset.UI.wixext -culture en-US -out $msi
-if($LASTEXITCODE -ne 0 -or -not (Test-Path $msi)){throw 'WiX build failed'}
-(Get-FileHash $msi -Algorithm SHA256).Hash | Set-Content ($msi+'.sha256')
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw 'WiX build failed.' }
+
+$msiHash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+$msiHash | Set-Content -LiteralPath ($msi + '.sha256')
+[pscustomobject]@{
+    Source      = $sourceLabel
+    Version     = $version
+    Target      = 'Electric P8 2022.0.3'
+    MsiSHA256   = $msiHash
+    Payload     = $manifestRows
+} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outDir 'build-manifest.json') -Encoding UTF8
+Write-Host "MSI: $msi"
+Write-Host "SHA256: $msiHash"
+
