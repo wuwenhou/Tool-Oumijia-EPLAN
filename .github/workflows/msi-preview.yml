@@ -1,0 +1,31 @@
+name: MSI preview
+on:
+  push:
+    branches: [feature/wix-msi-installer]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'WiX install failed' }
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw 'UI extension install failed' }
+      - name: Build real release payload
+        shell: powershell
+        run: .\installer\Build-Release-Msi.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tool-Oumijia-Setup-MSI-preview
+          path: msi-output/
+          if-no-files-found: error

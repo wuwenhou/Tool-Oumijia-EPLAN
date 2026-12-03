@@ -1,0 +1,1 @@
+EXPERIMENTAL MSI, existing v0.5.1 release payload. Use Start menu: Tool Oumijia - Activate in EPLAN (Preview). Restricted to a clean test VM with Electric P8 2022.0.3 only. No runtime UAT. MSI removal does NOT unregister activated EPLAN integration. Use original release uninstall documentation before MSI removal. No production use.
