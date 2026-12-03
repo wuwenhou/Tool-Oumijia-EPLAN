@@ -1,0 +1,23 @@
+name: Promote existing MSI release
+on:
+  push:
+    branches: [release/v0.7.3-msi.1]
+    paths: ['.github/workflows/promote-msi-release.yml']
+permissions:
+  contents: write
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: wuwenhou/Tool-Oumijia-EPLAN
+    steps:
+      - name: Verify and promote existing release without replacing assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/releases/tags/v0.7.3-msi.1 > release.json
+          jq -e '.id == 467819179 and .draft == false and any(.assets[]; .name == "Tool-Oumijia-Setup.msi" and .size == 1785856 and .digest == "sha256:31a93e491ef2858cc1a359e1f487ce967ab3a7efe98cb883cbe8ba60ad88e6d0")' release.json >/dev/null
+          jq -r '.body' release.json | sed 's/MSI Preview 1/MSI Release 1/g; s/Đây là \*\*pre-release\*\*, không phải stable\./Đây là bản Latest Release theo yêu cầu của chủ dự án, phạm vi kiểm thử giới hạn như trên./' > notes.md
+          gh release edit v0.7.3-msi.1 --prerelease=false --latest --title 'Tool Oumijia (EPLAN) v0.7.3 - MSI Release 1' --notes-file notes.md
+          gh api repos/$GH_REPO/releases/latest --jq '.tag_name' | grep -Fx 'v0.7.3-msi.1'
