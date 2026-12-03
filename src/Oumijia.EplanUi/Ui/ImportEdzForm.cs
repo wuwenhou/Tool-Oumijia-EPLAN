@@ -438,7 +438,17 @@ namespace Oumijia.EplanUi
                 }
 
                 EdzPartInfo partInfo = node.Tag as EdzPartInfo;
-                if (partInfo != null) ShowPartDetails(partInfo);
+                if (partInfo != null)
+                {
+                    _detailsHeader.Text = BuildPartLabel(partInfo);
+                    ShowPartDetails(partInfo);
+                    var owner = node.Parent == null ? null : node.Parent.Tag as ImportItem;
+                    if (owner != null)
+                    {
+                        string path = owner.Path, key = partInfo.PackageKey, xml = partInfo.SourceXmlEntry;
+                        _preview.LoadImages(token => EdzPreviewImages.FromArchive(path, key, xml, token));
+                    }
+                }
             }
             finally
             {

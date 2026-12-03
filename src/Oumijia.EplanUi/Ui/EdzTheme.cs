@@ -48,8 +48,11 @@ namespace Oumijia.EplanUi
             // Docking is processed in reverse z-order: header must be first at top.
             row.SendToBack();
 
+            bool? applied = null;
             Action<bool> apply = value =>
             {
+                if (applied == value) return;
+                applied = value;
                 form.SuspendLayout();
                 try
                 {
@@ -65,6 +68,7 @@ namespace Oumijia.EplanUi
             dark.Click += (s, e) => { apply(true); Save(true); };
             // Repaint on reopening, without rebuilding controls or clearing selections.
             apply(ReadDark());
+            form.Activated += (s, e) => apply(ReadDark());
         }
 
         private static void PaintAccent(Button button)

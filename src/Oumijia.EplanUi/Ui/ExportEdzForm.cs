@@ -253,7 +253,7 @@ namespace Oumijia.EplanUi
         {
             _outputGroup.Dock = DockStyle.Top;
             _outputGroup.Height = 158;
-            _outputGroup.Text = "Cách xuất — Phạm vi và tệp đầu ra";
+            _outputGroup.Text = "Cách xuất";
             _outputGroup.Padding = new Padding(8, 4, 8, 4);
 
             // ----- hàng "phạm vi"
@@ -282,7 +282,7 @@ namespace Oumijia.EplanUi
 
             // ----- hàng checkbox loại bản ghi (đầy đủ theo API đã kiểm chứng)
             _recordsPanel.Dock = DockStyle.Top;
-            _recordsPanel.Height = 58;
+            _recordsPanel.Height = 66;
             _recordsPanel.WrapContents = true;
             _recordsPanel.Padding = new Padding(20, 0, 0, 0);
             _recordsPanel.Visible = false;
@@ -295,11 +295,11 @@ namespace Oumijia.EplanUi
             SetupRecordCheckBox(_cbAddresses, "Customer / Manufacturer / Supplier (KH & hãng)", false);
 
             _recordsHint.Dock = DockStyle.Top;
-            _recordsHint.Height = 20;
+            _recordsHint.Height = 24;
             _recordsHint.Padding = new Padding(20, 0, 0, 0);
             _recordsHint.ForeColor = Color.DimGray;
             _recordsHint.Visible = false;
-            _recordsHint.Text = "Chế độ này xuất TOÀN BỘ bản ghi theo loại đã tick (không dùng tick trên cây); file kèm macro/tài liệu nên có thể lớn.";
+            _recordsHint.Text = "Loại bản ghi: xuất TOÀN BỘ theo loại đã tick, không dùng tick trên cây. Tệp có thể lớn.";
 
             // ----- hàng đích xuất (bảng 3 cột × 2 hàng)
             var targetLayout = new TableLayoutPanel
@@ -317,7 +317,7 @@ namespace Oumijia.EplanUi
             targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
             targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
 
-            _rbSingle.Text = "2. Một tệp EDZ (vào thư mục):";
+            _rbSingle.Text = "Một tệp EDZ (vào thư mục):";
             _rbSingle.AutoSize = true;
             _rbSingle.Checked = true;
             _rbSingle.Anchor = AnchorStyles.Left;
@@ -366,7 +366,14 @@ namespace Oumijia.EplanUi
             // Thứ tự add ngược để dock xếp đúng: targetLayout trên cùng? Không —
             // mong muốn từ trên xuống: scopeFlow, recordsPanel, recordsHint, targetLayout.
             // Dock=Top: control thêm SAU nằm TRÊN → thêm ngược thứ tự hiển thị.
+            var packagingCaption = new Label
+            {
+                Text = "2. Phương thức đóng gói và thư mục đích",
+                Dock = DockStyle.Top, Height = 22, Font = EdzDialogStyle.CaptionFont,
+                ForeColor = EdzDialogStyle.HeaderColor, Padding = new Padding(6, 2, 0, 0)
+            };
             _outputGroup.Controls.Add(targetLayout);
+            _outputGroup.Controls.Add(packagingCaption);
             _outputGroup.Controls.Add(_recordsPanel);
             _outputGroup.Controls.Add(_recordsHint);
             _outputGroup.Controls.Add(scopeFlow);
@@ -1001,6 +1008,20 @@ namespace Oumijia.EplanUi
                 {
                     var part = entry.Part;
                     _detailsHeader.Text = entry.Label;
+                    // Resolve EPLAN variables on the EPLAN UI thread; only file IO/decoding goes to worker.
+                    try
+                    {
+                        string picture = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_PICTUREFILE);
+                        if (!String.IsNullOrWhiteSpace(picture))
+                        {
+                            string resolved = Eplan.EplApi.Base.PathMap.SubstitutePath(picture);
+                            if (!String.IsNullOrWhiteSpace(resolved) && !Path.IsPathRooted(resolved))
+                                resolved = Path.Combine(Eplan.EplApi.Base.PathMap.SubstitutePath("$(MD_IMG)"), resolved);
+                            string path = resolved;
+                            _preview.LoadImages(token => EdzPreviewImages.FromLocalFile(path, token));
+                        }
+                    }
+                    catch (Exception) { /* optional preview cannot affect export */ }
 
                     AddDetail("Mã hàng (Part number)", entry.Number);
                     AddDetail("Số bản (Type number)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_TYPENR));
@@ -1212,10 +1233,10 @@ namespace Oumijia.EplanUi
 
             _recordsPanel.Visible = records;
             _recordsHint.Visible = records;
-            _outputGroup.Height = records ? 228 : 158;
+            _outputGroup.Height = records ? 258 : 180;
             if (_bottomPanel != null)
             {
-                _bottomPanel.Height = records ? 400 : 340;
+                _bottomPanel.Height = records ? 410 : 332;
             }
 
             _btnSelectAll.Enabled = !records;

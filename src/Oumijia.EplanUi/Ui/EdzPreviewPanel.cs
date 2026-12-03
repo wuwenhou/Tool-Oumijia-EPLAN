@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Oumijia.EplanUi
 {
@@ -21,6 +23,11 @@ namespace Oumijia.EplanUi
             Text = "Chưa có hình ảnh để xem."
         };
         private readonly List<Image> _images = new List<Image>();
+        private readonly System.Windows.Forms.Timer _poll = new System.Windows.Forms.Timer { Interval = 140 };
+        private Func<CancellationToken, List<Image>> _pending;
+        private CancellationTokenSource _activeCancel;
+        private Task<List<Image>> _active;
+        private bool _closed;
         private readonly Button _zoom = new Button { Text = "⤢", Width = 32, Height = 28, Dock = DockStyle.Right, Enabled = false };
 
         public EdzPreviewPanel()
@@ -40,12 +47,67 @@ namespace Oumijia.EplanUi
             Controls.Add(grid);
             _zoom.Click += (s, e) => ShowFullImage();
             _main.DoubleClick += (s, e) => ShowFullImage();
+            _poll.Tick += (s, e) => Poll();
+            ReplaceImages(null);
         }
 
         public void Clear(string message)
         {
+            _pending = null;
+            if (_activeCancel != null) _activeCancel.Cancel();
             ReplaceImages(null);
             _empty.Text = message;
+        }
+
+        // UI timer serializes jobs and delivers results on the owning EPLAN UI thread.
+        // Never queue unlimited archive reads while scrolling through parts.
+        internal void LoadImages(Func<CancellationToken, List<Image>> loader)
+        {
+            if (_closed || loader == null) return;
+            if (_activeCancel != null) _activeCancel.Cancel();
+            _pending = loader;
+            _empty.Text = "Đang đọc hình ảnh…";
+            _poll.Start();
+        }
+
+        private static void DisposeImages(IEnumerable<Image> images)
+        {
+            if (images != null) foreach (Image image in images) if (image != null) image.Dispose();
+        }
+
+        private void Poll()
+        {
+            if (_active != null)
+            {
+                if (!_active.IsCompleted) return;
+                bool canceled = _activeCancel.IsCancellationRequested;
+                if (_active.Status == TaskStatus.RanToCompletion)
+                {
+                    if (canceled) DisposeImages(_active.Result);
+                    else
+                    {
+                        ReplaceImages(_active.Result);
+                        _empty.Text = "Không có ảnh raster được hỗ trợ hoặc ảnh không khả dụng.";
+                    }
+                }
+                else
+                {
+                    if (_active.IsFaulted) { var ignored = _active.Exception; }
+                    if (!canceled) _empty.Text = "Không đọc được hình ảnh.";
+                }
+                _activeCancel.Dispose();
+                _activeCancel = null;
+                _active = null;
+            }
+            if (_pending != null)
+            {
+                var loader = _pending;
+                _pending = null;
+                _activeCancel = new CancellationTokenSource();
+                var token = _activeCancel.Token;
+                _active = Task.Run(() => loader(token));
+            }
+            else _poll.Stop();
         }
 
         public void ReplaceImages(IEnumerable<Image> images)
@@ -54,6 +116,7 @@ namespace Oumijia.EplanUi
             while (_thumbs.Controls.Count > 0)
             {
                 Control c = _thumbs.Controls[0];
+                c.BackgroundImage = null;
                 _thumbs.Controls.RemoveAt(0);
                 c.Dispose();
             }
@@ -64,11 +127,11 @@ namespace Oumijia.EplanUi
                     if (image != null && !_images.Contains(image)) _images.Add(image);
             foreach (Image image in _images)
             {
-                var thumbnail = new PictureBox
+                var thumbnail = new Button
                 {
-                    Width = 92, Height = 72, SizeMode = PictureBoxSizeMode.Zoom,
-                    Image = image, BorderStyle = BorderStyle.FixedSingle,
-                    Cursor = Cursors.Hand, Margin = new Padding(2, 2, 2, 6),
+                    Width = 92, Height = 72, FlatStyle = FlatStyle.Flat,
+                    BackgroundImage = image, BackgroundImageLayout = ImageLayout.Zoom,
+                    BackColor = BackColor, Cursor = Cursors.Hand, Margin = new Padding(2, 2, 2, 6),
                     AccessibleName = "Xem ảnh " + (_thumbs.Controls.Count + 1)
                 };
                 thumbnail.Click += (s, e) => SelectImage(image);
@@ -85,9 +148,13 @@ namespace Oumijia.EplanUi
             _main.Image = image;
             foreach (Control c in _thumbs.Controls)
             {
-                var thumb = c as PictureBox;
-                if (thumb != null) thumb.BorderStyle = ReferenceEquals(thumb.Image, image)
-                    ? BorderStyle.Fixed3D : BorderStyle.FixedSingle;
+                var thumb = c as Button;
+                if (thumb != null)
+                {
+                    bool selected = ReferenceEquals(thumb.BackgroundImage, image);
+                    thumb.FlatAppearance.BorderColor = selected ? Color.FromArgb(0, 102, 204) : SystemColors.ControlDark;
+                    thumb.FlatAppearance.BorderSize = selected ? 2 : 1;
+                }
             }
         }
 
@@ -107,7 +174,35 @@ namespace Oumijia.EplanUi
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _main.Image = null; foreach (Image image in _images) image.Dispose(); _images.Clear(); }
+            if (disposing && !_closed)
+            {
+                _closed = true;
+                _poll.Stop();
+                _poll.Dispose();
+                _pending = null;
+                if (_activeCancel != null)
+                {
+                    var cancel = _activeCancel;
+                    cancel.Cancel();
+                    if (_active != null)
+                        _active.ContinueWith(task =>
+                        {
+                            try
+                            {
+                                if (task.Status == TaskStatus.RanToCompletion) DisposeImages(task.Result);
+                                else if (task.IsFaulted) { var ignored = task.Exception; }
+                            }
+                            finally { cancel.Dispose(); }
+                        }, TaskScheduler.Default);
+                    else cancel.Dispose();
+                    _active = null;
+                    _activeCancel = null;
+                }
+                _main.Image = null;
+                foreach (Control c in _thumbs.Controls) c.BackgroundImage = null;
+                DisposeImages(_images);
+                _images.Clear();
+            }
             base.Dispose(disposing);
         }
 
@@ -120,8 +215,7 @@ namespace Oumijia.EplanUi
             all.Controls.Add(properties);
             tabs.TabPages.Add(detail);
             tabs.TabPages.Add(all);
-            // Until a verified resource resolver is available, retain the old property view by default.
-            tabs.SelectedTab = all;
+            tabs.SelectedTab = detail;
             return tabs;
         }
     }
