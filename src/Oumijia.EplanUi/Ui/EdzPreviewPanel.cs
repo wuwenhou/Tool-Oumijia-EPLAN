@@ -227,8 +227,8 @@ namespace Oumijia.EplanUi
         private readonly Panel _body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4) };
         private readonly Panel _detailPage = new Panel { Dock = DockStyle.Fill };
         private readonly Panel _propertiesPage = new Panel { Dock = DockStyle.Fill };
-        private readonly Button _detailButton = NewTab("Chi tiết", 110);
-        private readonly Button _propertiesButton = NewTab("Thuộc tính (Tất cả)", 180);
+        private readonly EdzTabButton _detailButton = NewTab("Chi tiết", 110);
+        private readonly EdzTabButton _propertiesButton = NewTab("Thuộc tính (Tất cả)", 180);
         private int _selected;
         private bool _dark;
 
@@ -243,6 +243,7 @@ namespace Oumijia.EplanUi
             _header.Controls.Add(_detailButton);
             _detailPage.Controls.Add(preview);
             _propertiesPage.Controls.Add(properties);
+            _propertiesPage.Controls.Add(new EdzPropertyHeader(properties));
             _body.Controls.Add(_propertiesPage);
             _body.Controls.Add(_detailPage);
             Controls.Add(_body);
@@ -250,14 +251,14 @@ namespace Oumijia.EplanUi
             Controls.Add(_header);
             _detailButton.Click += (s, e) => SelectPage(0);
             _propertiesButton.Click += (s, e) => SelectPage(1);
-            _detailButton.KeyDown += NavigateTabs;
-            _propertiesButton.KeyDown += NavigateTabs;
+            _detailButton.Navigate += NavigateTabs;
+            _propertiesButton.Navigate += NavigateTabs;
             SelectPage(0);
         }
 
-        private static Button NewTab(string text, int width)
+        private static EdzTabButton NewTab(string text, int width)
         {
-            return new Button
+            return new EdzTabButton
             {
                 Text = text, Width = width, FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false, TextAlign = ContentAlignment.MiddleCenter,
@@ -281,15 +282,11 @@ namespace Oumijia.EplanUi
             ApplyPalette(_dark);
         }
 
-        private void NavigateTabs(object sender, KeyEventArgs e)
+        private void NavigateTabs(Keys key)
         {
-            if (e.KeyCode != Keys.Left && e.KeyCode != Keys.Right &&
-                e.KeyCode != Keys.Home && e.KeyCode != Keys.End) return;
-            int next = e.KeyCode == Keys.Home ? 0 : e.KeyCode == Keys.End ? 1 : 1 - _selected;
+            int next = key == Keys.Home ? 0 : key == Keys.End ? 1 : 1 - _selected;
             SelectPage(next);
             (next == 0 ? _detailButton : _propertiesButton).Focus();
-            e.Handled = true;
-            e.SuppressKeyPress = true;
         }
 
         internal void ApplyPalette(bool dark)
@@ -319,6 +316,44 @@ namespace Oumijia.EplanUi
                 (dark ? Color.FromArgb(59, 65, 73) : Color.FromArgb(218, 232, 248));
             button.FlatAppearance.MouseDownBackColor = selected ? Color.FromArgb(0, 80, 170) :
                 (dark ? Color.FromArgb(65, 74, 87) : Color.FromArgb(199, 219, 242));
+        }
+    }
+    // Button treats arrows as dialog navigation by default. Intercept the
+    // actual command/dialog key preprocessing and consume only unmodified tab keys.
+    internal sealed class EdzTabButton : Button
+    {
+        internal event Action<Keys> Navigate;
+        private bool TryNavigate(Keys keyData)
+        {
+            if (keyData != Keys.Left && keyData != Keys.Right &&
+                keyData != Keys.Home && keyData != Keys.End) return false;
+            var handler = Navigate;
+            if (handler == null) return false;
+            handler(keyData);
+            return true;
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            return TryNavigate(keyData) || base.ProcessCmdKey(ref msg, keyData);
+        }
+        protected override bool ProcessDialogKey(Keys keyData)
+        {
+            return TryNavigate(keyData) || base.ProcessDialogKey(keyData);
+        }
+        protected override bool IsInputKey(Keys keyData)
+        {
+            return keyData == Keys.Left || keyData == Keys.Right ||
+                keyData == Keys.Home || keyData == Keys.End || base.IsInputKey(keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (TryNavigate(e.KeyData))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            base.OnKeyDown(e);
         }
     }
 }

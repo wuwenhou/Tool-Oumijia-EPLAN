@@ -24,7 +24,7 @@ namespace Oumijia.EplanUi
         private readonly Button _startButton = new Button();
         private readonly SplitContainer _split = new SplitContainer();
         private readonly Label _detailsHeader = new Label();
-        private readonly ListView _details = new ListView();
+        private readonly ListView _details = new EdzPropertyList();
         private readonly EdzPreviewPanel _preview = new EdzPreviewPanel();
         private readonly Label _status = new Label();
         private readonly Dictionary<string, ImportItem> _items =

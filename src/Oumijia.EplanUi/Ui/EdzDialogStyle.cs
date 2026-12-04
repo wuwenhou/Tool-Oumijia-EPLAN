@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Oumijia.EplanUi
@@ -102,7 +103,7 @@ namespace Oumijia.EplanUi
             details.FullRowSelect = true;
             details.MultiSelect = false;
             details.HideSelection = false;
-            details.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+            details.HeaderStyle = ColumnHeaderStyle.None; // header painted by EdzPropertyHeader
             if (details.Columns.Count == 0)
             {
                 details.Columns.Add("Thuộc tính", 190);
@@ -171,6 +172,153 @@ namespace Oumijia.EplanUi
             {
                 // painting optimisation only
             }
+        }
+    }
+    // Native ListView rows and selection stay intact; only the header is custom.
+    // Exposes the horizontal scroll offset so the header tracks the data columns.
+    internal sealed class EdzPropertyList : ListView
+    {
+        internal event EventHandler ViewportChanged;
+        [DllImport("user32.dll")]
+        private static extern int GetScrollPos(IntPtr hwnd, int bar);
+        internal int HorizontalOffset
+        {
+            get { return IsHandleCreated ? Math.Max(0, GetScrollPos(Handle, 0)) : 0; }
+        }
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x0114 || m.Msg == 0x020E || m.Msg == 0x1000 + 20 ||
+                m.Msg == 0x0005 || m.Msg == 0x0100)
+            {
+                var changed = ViewportChanged;
+                if (changed != null) changed(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    internal sealed class EdzPropertyHeader : Control
+    {
+        private readonly ListView _list;
+        private bool _dark;
+        private bool _dragging;
+        private int _dragStart;
+        private int _widthStart;
+
+        internal EdzPropertyHeader(ListView list)
+        {
+            _list = list;
+            _list.HeaderStyle = ColumnHeaderStyle.None;
+            Dock = DockStyle.Top;
+            Height = 26;
+            TabStop = false;
+            AccessibleName = "Tiêu đề bảng thuộc tính";
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            _list.ColumnWidthChanged += ColumnChanged;
+            _list.SizeChanged += ListChanged;
+            _list.FontChanged += ListChanged;
+            var propertyList = _list as EdzPropertyList;
+            if (propertyList != null) propertyList.ViewportChanged += ListChanged;
+            ApplyPalette(false);
+        }
+
+        internal void ApplyPalette(bool dark)
+        {
+            _dark = dark;
+            BackColor = dark ? Color.FromArgb(48, 52, 58) : Color.FromArgb(230, 238, 248);
+            ForeColor = dark ? Color.FromArgb(232, 235, 239) : Color.FromArgb(23, 56, 88);
+            Invalidate();
+        }
+
+        private int Offset
+        {
+            get
+            {
+                var propertyList = _list as EdzPropertyList;
+                return propertyList == null ? 0 : propertyList.HorizontalOffset;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            int x = -Offset;
+            int usable = _list.ClientSize.Width;
+            if (usable <= 0) usable = Width;
+            var state = e.Graphics.Save();
+            try
+            {
+                e.Graphics.SetClip(new Rectangle(0, 0, Math.Min(Width, usable), Height));
+                using (var pen = new Pen(_dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213)))
+                {
+                    foreach (ColumnHeader col in _list.Columns)
+                    {
+                        var rect = new Rectangle(x, 0, col.Width, Height);
+                        if (rect.Right > 0 && rect.Left < Width)
+                        {
+                            TextRenderer.DrawText(e.Graphics, col.Text, _list.Font,
+                                new Rectangle(x + 5, 0, Math.Max(1, col.Width - 10), Height),
+                                ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
+                                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                            e.Graphics.DrawLine(pen, rect.Right - 1, 4, rect.Right - 1, Height - 4);
+                        }
+                        x += col.Width;
+                    }
+                    e.Graphics.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+                }
+            }
+            finally { e.Graphics.Restore(state); }
+        }
+
+        // Retain resizing of the separator between the two property columns.
+        private bool NearDivider(int x)
+        {
+            return _list.Columns.Count >= 2 && Math.Abs(x - (_list.Columns[0].Width - Offset)) <= 5;
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || !NearDivider(e.X)) return;
+            _dragging = true;
+            _dragStart = e.X;
+            _widthStart = _list.Columns[0].Width;
+            Capture = true;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Cursor = _dragging || NearDivider(e.X) ? Cursors.VSplit : Cursors.Default;
+            if (!_dragging) return;
+            int maximum = Math.Max(80, _list.ClientSize.Width - 120);
+            _list.Columns[0].Width = Math.Max(80, Math.Min(maximum, _widthStart + e.X - _dragStart));
+            EdzDialogStyle.AdjustDetailsColumns(_list);
+            Invalidate();
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _dragging = false;
+            Capture = false;
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture) _dragging = false;
+        }
+        private void ColumnChanged(object sender, ColumnWidthChangedEventArgs e) { Invalidate(); }
+        private void ListChanged(object sender, EventArgs e) { Invalidate(); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _list.ColumnWidthChanged -= ColumnChanged;
+                _list.SizeChanged -= ListChanged;
+                _list.FontChanged -= ListChanged;
+                var propertyList = _list as EdzPropertyList;
+                if (propertyList != null) propertyList.ViewportChanged -= ListChanged;
+            }
+            base.Dispose(disposing);
         }
     }
 }

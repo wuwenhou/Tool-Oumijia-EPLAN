@@ -117,20 +117,10 @@ namespace Oumijia.EplanUi
             if (control is TreeView || control is ListView || control is TextBoxBase || control is ListBox)
                 control.BackColor = surface;
             if (control is PictureBox) control.BackColor = Color.White;
+            // Native row rendering respects ListView BackColor/ForeColor.
+            // No owner-drawn blank first row or native header in either mode.
             var list = control as ListView;
-            if (list != null && list.View == View.Details)
-            {
-                list.DrawColumnHeader -= DrawColumn;
-                list.DrawItem -= DrawRow;
-                list.DrawSubItem -= DrawCell;
-                list.OwnerDraw = dark;
-                if (dark)
-                {
-                    list.DrawColumnHeader += DrawColumn;
-                    list.DrawItem += DrawRow;
-                    list.DrawSubItem += DrawCell;
-                }
-            }
+            if (list != null) list.OwnerDraw = false;
             var button = control as Button;
             if (button != null)
             {
@@ -143,6 +133,8 @@ namespace Oumijia.EplanUi
             if (tree != null)
                 foreach (TreeNode node in tree.Nodes) ResetNode(node, text);
             foreach (Control child in control.Controls) Paint(child, dark);
+            var header = control as EdzPropertyHeader;
+            if (header != null) header.ApplyPalette(dark);
             var tabs = control as EdzDetailTabs;
             if (tabs != null) tabs.ApplyPalette(dark);
             var preview = control as EdzPreviewPanel;
@@ -153,31 +145,6 @@ namespace Oumijia.EplanUi
         {
             node.ForeColor = color;
             foreach (TreeNode child in node.Nodes) ResetNode(child, color);
-        }
-
-        private static void DrawColumn(object sender, DrawListViewColumnHeaderEventArgs e)
-        {
-            using (var brush = new SolidBrush(Color.FromArgb(48, 52, 58)))
-                e.Graphics.FillRectangle(brush, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, e.Header.Text, ((ListView)sender).Font,
-                Rectangle.Inflate(e.Bounds, -5, 0), DarkHeading,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-        }
-
-        private static void DrawRow(object sender, DrawListViewItemEventArgs e)
-        {
-            if (((ListView)sender).View != View.Details) e.DrawDefault = true;
-        }
-
-        private static void DrawCell(object sender, DrawListViewSubItemEventArgs e)
-        {
-            var list = (ListView)sender;
-            Color back = e.Item.Selected ? Color.FromArgb(38, 82, 135) : list.BackColor;
-            using (var brush = new SolidBrush(back)) e.Graphics.FillRectangle(brush, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, list.Font, Rectangle.Inflate(e.Bounds, -4, 0),
-                list.ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            if (e.Item.Focused && e.Item.Selected && list.Focused)
-                ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds);
         }
 
     }

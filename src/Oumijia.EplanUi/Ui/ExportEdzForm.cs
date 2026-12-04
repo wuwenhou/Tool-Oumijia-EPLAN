@@ -48,7 +48,7 @@ namespace Oumijia.EplanUi
         // ----- giữa: cây + chi tiết
         private readonly TreeView _tree = new TreeView();
         private readonly Label _detailsHeader = new Label();
-        private readonly ListView _details = new ListView();
+        private readonly ListView _details = new EdzPropertyList();
         private readonly EdzPreviewPanel _preview = new EdzPreviewPanel();
         private SplitContainer _split;
 

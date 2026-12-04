@@ -51,14 +51,41 @@ internal static class Program
         finally { foreach (var image in items) image.Dispose(); }
     }
 
+    private static T FindControl<T>(Control root) where T : Control
+    {
+        var result = root as T;
+        if (result != null) return result;
+        foreach (Control child in root.Controls)
+        {
+            result = FindControl<T>(child);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
     private static void CheckTabs()
     {
         using (var preview = new EdzPreviewPanel())
-        using (var props = new ListView())
+        using (var props = new EdzPropertyList())
         using (var tabs = (EdzDetailTabs)EdzPreviewPanel.BuildTabs(preview, props))
         {
             props.Items.Add(new ListViewItem("Preserve this property"));
             Assert(tabs.SelectedPage == 0, "preview tab default");
+            Assert(props.HeaderStyle == ColumnHeaderStyle.None, "native property header disabled");
+            var header = FindControl<EdzPropertyHeader>(tabs);
+            Assert(header != null, "custom property header present");
+            header.ApplyPalette(true);
+            Assert(header.BackColor.ToArgb() == Color.FromArgb(48, 52, 58).ToArgb(), "dark property header");
+            header.ApplyPalette(false);
+            Assert(header.BackColor.ToArgb() == Color.FromArgb(230, 238, 248).ToArgb(), "light property header");
+            var button = FindControl<EdzTabButton>(tabs);
+            Assert(button != null, "keyboard-aware tab button");
+            var method = typeof(EdzTabButton).GetMethod("ProcessDialogKey",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert((bool)method.Invoke(button, new object[] { Keys.Right }) && tabs.SelectedPage == 1, "Right dialog key consumed and changes tab");
+            Assert((bool)method.Invoke(button, new object[] { Keys.Left }) && tabs.SelectedPage == 0, "Left dialog key consumed and changes tab");
+            Assert((bool)method.Invoke(button, new object[] { Keys.End }) && tabs.SelectedPage == 1, "End dialog key consumed");
+            Assert((bool)method.Invoke(button, new object[] { Keys.Home }) && tabs.SelectedPage == 0, "Home dialog key consumed");
             tabs.ApplyPalette(true);
             Assert(tabs.BackColor.ToArgb() == Color.FromArgb(39, 42, 46).ToArgb(), "dark tab surface");
             tabs.SelectPage(1);
