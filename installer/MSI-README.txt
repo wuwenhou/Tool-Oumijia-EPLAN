@@ -16,10 +16,12 @@ Scope and limits:
 - Registration is per user. Other EPLAN versions and the shared runtime under
   %APPDATA%\Tool Oumijia\Portal are not overwritten.
 - Removal unregisters only this 2022 target; shared files and logs are kept.
-- Source: feature/wix-msi-installer, v0.7.3 pre-release candidate. Payload DLLs
+- Source: feature/edz-ui-v0.8.0, Tool 0.8.0 / MSI revision 0.8.1 candidate. Payload DLLs
   are built from source with EPLAN Platform 2022.0.3 API; see
   msi-output/build-manifest.json for versions and SHA-256 hashes.
 - WiX 5.0.2, x64, one self-contained MSI, embedded cab.
 
 Logs: %APPDATA%\Tool Oumijia\logs\register-2022.log, addin.log
 Settings backup: %LOCALAPPDATA%\Tool Oumijia\backups (SHA256.csv)
+
+Upgrade/repair compares all runtime DLL hashes, stages changed payload, verifies fresh EPLAN version and preserves a rollback journal until MSI commit. Full transaction rollback still requires VM validation. Do not use in production before UAT.

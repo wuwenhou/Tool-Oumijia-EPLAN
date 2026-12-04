@@ -5,8 +5,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('Install', 'Repair', 'Uninstall', 'Rollback')]
-    [string]$Action
+    [ValidateSet('Install', 'Repair', 'Uninstall', 'Rollback', 'Commit')]
+    [string]$Action,
+    [Parameter(Mandatory = $true)][string]$TransactionId
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,49 +43,20 @@ if (@(Get-Process -ErrorAction SilentlyContinue |
     throw 'EPLAN/W3u is running. Save work and close all EPLAN instances before continuing.'
 }
 
-# Repair/reinstall: the MSI uses the same Install action for a fresh install;
-# if a finalized target registration already exists, switch to the idempotent
-# Repair phase instead of trying to stage over it.
+# Install and Repair both synchronize and verify the exact current payload.
 $stateFile = Join-Path $env:APPDATA 'Tool Oumijia\2022-install-state.json'
-if ($Action -eq 'Install' -and (Test-Path -LiteralPath $stateFile -PathType Leaf)) {
-    $existing = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
-    if ($existing.Phase -eq 'Finalized' -and $existing.TargetW3u -eq $target.W3u) {
-        $Action = 'Repair'
-    }
-}
-
-function Invoke-Phase {
-    param([ValidateSet('Stage', 'Finalize', 'Repair', 'Uninstall', 'Rollback')][string]$Phase)
-    # Install-2022.ps1 signals failure with `throw`; calling a .ps1 with &
-    # does not set $LASTEXITCODE, so never gate on it here.
-    & $helper -TargetW3u $target.W3u -Phase $Phase
-}
-
-# Compensating rollback is inside Install-2022.ps1 (Stage/Rollback restore the
-# backed-up STATION settings). The WiX script also schedules a rollback custom
-# action for failures that happen after registration has completed.
-# Uninstall is idempotent: if this target was already unregistered, succeed.
-if ($Action -eq 'Uninstall' -and -not (Test-Path -LiteralPath $stateFile -PathType Leaf)) {
-    $logDir = Join-Path $env:LOCALAPPDATA 'Tool Oumijia\logs'
-    New-Item -ItemType Directory -Path $logDir -Force | Out-Null
-    Add-Content -LiteralPath (Join-Path $logDir 'msi-ca-Uninstall.log') -Value ((Get-Date -Format o) + ' OK: no 2022 target registration to remove')
-    Write-Host 'MSI-2022 Uninstall: no registration present; nothing to do.'
-    return
-}
-
 switch ($Action) {
-    'Install' {
-        Invoke-Phase -Phase Stage
-        Invoke-Phase -Phase Finalize
-    }
-    'Repair' {
-        Invoke-Phase -Phase Repair
-    }
+    'Install' { & $helper -TargetW3u $target.W3u -Phase MsiSync -TransactionId $TransactionId }
+    'Repair' { & $helper -TargetW3u $target.W3u -Phase MsiSync -TransactionId $TransactionId }
+    'Rollback' { & $helper -TargetW3u $target.W3u -Phase MsiRollback -TransactionId $TransactionId }
+    'Commit' { & $helper -TargetW3u $target.W3u -Phase MsiCommit -TransactionId $TransactionId }
     'Uninstall' {
-        Invoke-Phase -Phase Uninstall
-    }
-    'Rollback' {
-        Invoke-Phase -Phase Rollback
+        if (Test-Path -LiteralPath (Join-Path $env:APPDATA 'Tool Oumijia\2022-msi-transaction.json')) {
+            throw 'Unresolved MSI transaction. Inspect before uninstall.'
+        }
+        if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
+            & $helper -TargetW3u $target.W3u -Phase Uninstall
+        }
     }
 }
 

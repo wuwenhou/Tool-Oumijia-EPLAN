@@ -4,8 +4,9 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.8.0'
-$sourceLabel = 'feature/edz-ui-v0.8.0 (v0.8.0 candidate)'
+$version = '0.8.1' # MSI revision only; Tool assemblies stay 0.8.0
+$transactionId = [Guid]::NewGuid().ToString('D')
+$sourceLabel = 'feature/edz-ui-v0.8.0 (Tool 0.8.0, MSI 0.8.1 candidate)'
 $buildDir = Join-Path $root 'src\Oumijia.EplanAddIn\bin\Release\net48'
 $requiredDlls = @(
     'Oumijia.EplAddin.EDZ.dll', 'Oumijia.EplanUi.dll',
@@ -93,10 +94,11 @@ $rtf = Join-Path $work 'License.rtf'
 [IO.File]::WriteAllText($rtf, ('{\rtf1\ansi ' + $license + '}'), [Text.Encoding]::ASCII)
 
 $ps = '[SystemFolder]cmd.exe /c &quot;[INSTALLFOLDER]R.cmd&quot; '
-$exeInstall = $ps + 'Install'
-$exeRepair = $ps + 'Repair'
-$exeUnregister = $ps + 'Uninstall'
-$exeRollback = $ps + 'Rollback'
+$exeInstall = $ps + 'Install ' + $transactionId
+$exeRepair = $ps + 'Repair ' + $transactionId
+$exeUnregister = $ps + 'Uninstall ' + $transactionId
+$exeRollback = $ps + 'Rollback ' + $transactionId
+$exeCommit = $ps + 'Commit ' + $transactionId
 $xml = @"
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
  <Package Name="Tool Oumijia - EPLAN 2022.0.3 candidate" Manufacturer="Oumijia" Version="$version" Scope="perUser" UpgradeCode="3C1D6A74-0E5B-4C2F-9A77-4B5E8D6F1A02">
@@ -119,11 +121,14 @@ $refs
   <CustomAction Id="CA_Unregister2022" Directory="SystemFolder" ExeCommand="$exeUnregister" Execute="deferred" Impersonate="yes" Return="check" />
   <CustomAction Id="CA_Rollback2022" Directory="SystemFolder" ExeCommand="$exeRollback" Execute="rollback" Impersonate="yes" Return="ignore" />
 
+  <CustomAction Id="CA_Commit2022" Directory="SystemFolder" ExeCommand="$exeCommit" Execute="commit" Impersonate="yes" Return="ignore" />
+
   <InstallExecuteSequence>
    <Custom Action="CA_Unregister2022" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
-   <Custom Action="CA_Register2022" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot; AND NOT Installed" />
-   <Custom Action="CA_Repair2022" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot; AND Installed" />
    <Custom Action="CA_Rollback2022" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+   <Custom Action="CA_Register2022" After="CA_Rollback2022" Condition="NOT REMOVE~=&quot;ALL&quot; AND NOT Installed" />
+   <Custom Action="CA_Repair2022" After="CA_Register2022" Condition="NOT REMOVE~=&quot;ALL&quot; AND Installed" />
+   <Custom Action="CA_Commit2022" After="CA_Repair2022" Condition="NOT REMOVE~=&quot;ALL&quot;" />
   </InstallExecuteSequence>
  </Package>
 </Wix>

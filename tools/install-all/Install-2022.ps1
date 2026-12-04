@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$TargetW3u,
-    [ValidateSet('Stage','Finalize','Repair','Uninstall','Rollback')][string]$Phase = 'Stage'
+    [ValidateSet('Stage','Finalize','Repair','Uninstall','Rollback','MsiSync','MsiRollback','MsiCommit')][string]$Phase = 'Stage',
+    [string]$TransactionId
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,7 @@ $stageDir = Join-Path $addinRoot '2022.staging'
 $finalDir = Join-Path $addinRoot '2022'
 $dllName = 'Oumijia.EplAddin.EDZ.dll'
 $stateFile = Join-Path $appData '2022-install-state.json'
+$journalPath = Join-Path $appData '2022-msi-transaction.json'
 $registrationLog = Join-Path $appData 'logs\register-2022.log'
 $addinLog = Join-Path $appData 'logs\addin.log'
 $cfg = Join-Path (Join-Path (Join-Path (Join-Path $env:PUBLIC 'EPLAN\Settings\Electric P8') '2022.0.3') 'x64') 'Cfg'
@@ -159,9 +161,328 @@ function Invoke-Registration {
 }
 
 function Invoke-SelfTest {
+    param([string]$ExpectedDll)
+    $markers = @('SELFTEST OK','SELFTEST ACTION XMVCCloudSolutionAction => found',
+        'SELFTEST ACTION GfDialogManagerShow => found','SELFTEST ACTION MfToggleMainMenuAction => found')
+    if ($ExpectedDll) {
+        $version = [Reflection.AssemblyName]::GetAssemblyName($ExpectedDll).Version.ToString()
+        $markers += "OnInit (version $version)"
+    }
     Invoke-Headless -Arguments @('/Auto','/Quiet','/NoSplash','/NoLicenseDialog','/NoUserRightsDialog','/NoLoadWorkspace','OumijiaSelfTest') `
-        -Log $addinLog -Required @('SELFTEST OK','SELFTEST ACTION XMVCCloudSolutionAction => found',
-            'SELFTEST ACTION GfDialogManagerShow => found','SELFTEST ACTION MfToggleMainMenuAction => found')
+        -Log $addinLog -Required $markers
+}
+
+
+# MSI synchronization: a new package must not silently "repair" an old runtime.
+# Journal persists until the MSI commit action. Backup is never deleted automatically.
+function Write-JsonAtomic {
+    param([string]$Path, $Value)
+    $temp = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        $Value | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temp -Encoding UTF8
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            [IO.File]::Replace($temp, $Path, $null)
+        } else {
+            [IO.File]::Move($temp, $Path)
+        }
+    } finally {
+        if (Test-Path -LiteralPath $temp -PathType Leaf) { Remove-Item -LiteralPath $temp -Force }
+    }
+}
+function Test-RuntimePayload {
+    param([string]$Directory, $Entries)
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return $false }
+    $files = @(Get-ChildItem -LiteralPath $Directory -Filter '*.dll' -File)
+    if ($files.Count -ne $Entries.Count) { return $false }
+    foreach ($entry in $Entries) {
+        $path = Join-Path $Directory $entry.Name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $entry.SHA256) { return $false }
+    }
+    return $true
+}
+function Copy-VerifiedPayload {
+    param([string]$Directory, $Entries)
+    if (Test-Path -LiteralPath $Directory) { throw "Destination already exists: $Directory" }
+    New-Item -ItemType Directory -Path $Directory -Force | Out-Null
+    foreach ($entry in $Entries) {
+        Copy-Item -LiteralPath (Join-Path $payload $entry.Name) -Destination (Join-Path $Directory $entry.Name)
+    }
+    if (-not (Test-RuntimePayload $Directory $Entries)) { throw "Runtime payload verification failed: $Directory" }
+}
+function Read-MsiJournal {
+    if (-not (Test-Path -LiteralPath $journalPath -PathType Leaf)) { return $null }
+    $journal = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+    if ($journal.TransactionId -ne $TransactionId -or $journal.TargetW3u -ne $target.W3u) {
+        throw 'Another MSI transaction requires inspection. Do not overwrite its journal.'
+    }
+    if ($journal.Mode -notin @('Fresh','Upgrade')) { throw 'Unexpected MSI journal mode.' }
+    return $journal
+}
+function Undo-MsiSync {
+    $journal = Read-MsiJournal
+    if ($null -eq $journal) { return }
+    Assert-Closed
+    $backup = [string]$journal.Backup
+    if (-not (Test-Path -LiteralPath (Join-Path $backup 'SHA256.csv') -PathType Leaf)) { throw 'MSI rollback backup missing.' }
+    $oldRuntime = Join-Path $backup 'appdata-ToolOumijia\AddIn\2022'
+    $oldState = Join-Path $backup 'appdata-ToolOumijia\2022-install-state.json'
+    if ($journal.Mode -eq 'Upgrade') {
+        if (-not (Test-Path -LiteralPath $oldState -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $oldRuntime -PathType Container)) { throw 'Previous runtime/state backup missing.' }
+        $rows = @(Import-Csv -LiteralPath (Join-Path $backup 'SHA256.csv'))
+        $runtimeRows = @($rows | Where-Object { $_.Backup.StartsWith($oldRuntime + '\', [StringComparison]::OrdinalIgnoreCase) })
+        $stateRows = @($rows | Where-Object { $_.Backup -eq $oldState })
+        $oldFiles = @(Get-ChildItem -LiteralPath $oldRuntime -File -Recurse -Force)
+        if ($runtimeRows.Count -eq 0 -or $runtimeRows.Count -ne $oldFiles.Count -or $stateRows.Count -ne 1) { throw 'Runtime rollback manifest incomplete.' }
+        foreach ($row in @($runtimeRows) + @($stateRows)) {
+            if ((Get-FileHash -LiteralPath $row.Backup -Algorithm SHA256).Hash -ne $row.SHA256) { throw 'Runtime rollback backup hash mismatch.' }
+        }
+        # Prepare the previous files before touching the currently installed folder.
+        $restore = Join-Path $addinRoot ('2022.restore-' + [Guid]::NewGuid().ToString('N'))
+        Copy-Item -LiteralPath $oldRuntime -Destination $restore -Recurse
+        foreach ($row in $runtimeRows) {
+            $copy = Join-Path $restore ($row.Backup.Substring($oldRuntime.Length).TrimStart('\'))
+            if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $row.SHA256) { throw 'Prepared restore hash mismatch.' }
+        }
+        if (Test-Path -LiteralPath $finalDir) {
+            Move-Item -LiteralPath $finalDir -Destination (Join-Path $addinRoot ('2022.failed-' + [Guid]::NewGuid().ToString('N')))
+        }
+        Move-Item -LiteralPath $restore -Destination $finalDir
+        Copy-Item -LiteralPath $oldState -Destination $stateFile -Force
+        if ((Get-FileHash -LiteralPath $stateFile -Algorithm SHA256).Hash -ne $stateRows[0].SHA256) { throw 'Restored state hash mismatch.' }
+        Restore-Station -Backup $backup
+        $previousDll = Join-Path $finalDir $dllName
+        Invoke-Registration -Dll $previousDll -Operation Verify
+        Invoke-SelfTest -ExpectedDll $previousDll
+    } else {
+        # Fresh mode was recorded only when no state or 2022 runtime existed.
+        Restore-Station -Backup $backup
+        if (Test-Path -LiteralPath $finalDir) {
+            Move-Item -LiteralPath $finalDir -Destination (Join-Path $addinRoot ('2022.failed-' + [Guid]::NewGuid().ToString('N')))
+        }
+        if (Test-Path -LiteralPath $stateFile) { Remove-Item -LiteralPath $stateFile -Force }
+    }
+    if (Test-Path -LiteralPath $stageDir) {
+        Move-Item -LiteralPath $stageDir -Destination (Join-Path $addinRoot ('2022.failed-stage-' + [Guid]::NewGuid().ToString('N')))
+    }
+    Remove-Item -LiteralPath $journalPath -Force
+    Write-Host "MSI compensation restored previous state; backup retained: $backup"
+}
+
+if ($Phase -in @('MsiSync','MsiRollback','MsiCommit')) {
+    if ($TransactionId -notmatch '^[0-9a-fA-F-]{36}
+    $entries = @(Assert-Payload)
+    if ((Test-Path -LiteralPath $stateFile) -or (Test-Path -LiteralPath $stageDir) -or (Test-Path -LiteralPath $finalDir)) {
+        throw '2022 installation state/runtime already exists. Do not overwrite it; inspect or rollback first.'
+    }
+    $backup = Backup-Verified
+    try {
+        New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+        foreach ($entry in $entries) {
+            $dst = Join-Path $stageDir $entry.Name
+            Copy-Item -LiteralPath (Join-Path $payload $entry.Name) -Destination $dst
+            if ((Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne $entry.SHA256) { throw "Stage hash mismatch: $dst" }
+        }
+        $dll = Join-Path $stageDir $dllName
+        Invoke-Registration -Dll $dll -Operation Register
+        Invoke-Registration -Dll $dll -Operation Verify
+        Invoke-SelfTest
+        [pscustomobject]@{ Phase='Staged';TargetW3u=$target.W3u;Backup=$backup;DllSHA256=(Get-FileHash $dll -Algorithm SHA256).Hash } |
+            ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+        Write-Host 'STAGED: Start EPLAN 2022 GUI for ribbon/Cloud UAT. Close EPLAN before -Phase2022 Finalize.'
+    } catch {
+        $failure = $_
+        Write-Warning "Stage failed: $failure"
+        Assert-Closed
+        Restore-Station -Backup $backup
+        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+        throw $failure
+    }
+    return
+}
+
+if (-not (Test-Path -LiteralPath $stateFile -PathType Leaf)) { throw 'No staged 2022 installation state.' }
+$state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+if ($state.TargetW3u -ne $target.W3u -or
+    -not (Test-Path -LiteralPath $state.Backup -PathType Container)) { throw 'State/target mismatch; refusing changes.' }
+
+$stagedDll = Join-Path $stageDir $dllName
+$finalDll = Join-Path $finalDir $dllName
+
+function Get-RegisteredDll {
+    if ($state.Phase -eq 'Finalized' -and (Test-Path -LiteralPath $finalDll -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $finalDll -Algorithm SHA256).Hash -eq $state.DllSHA256) { return $finalDll }
+    if (Test-Path -LiteralPath $stagedDll -PathType Leaf) {
+        if ((Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash -ne $state.DllSHA256) {
+            throw 'Staged DLL changed; refuse automatic changes. Inspect manually.'
+        }
+        return $stagedDll
+    }
+    return $null
+}
+
+if ($Phase -eq 'Repair') {
+    $registered = Get-RegisteredDll
+    if ($null -eq $registered) { throw 'No intact 2022 runtime to repair.' }
+    Invoke-Registration -Dll $registered -Operation Register
+    Invoke-Registration -Dll $registered -Operation Verify
+    Invoke-SelfTest
+    Write-Host "REPAIRED 2022 registration: $registered"
+    return
+}
+
+if ($Phase -eq 'Uninstall' -or ($Phase -eq 'Rollback' -and $state.Phase -eq 'Finalized')) {
+    $registered = Get-RegisteredDll
+    if ($null -eq $registered) { throw 'No intact 2022 runtime to unregister; inspect manually.' }
+    Invoke-Registration -Dll $registered -Operation Verify
+    # The in-EPLAN Unregister operation deletes only the Oumijia module/action
+    # keys it owns. No whole-STATION restore here: unrelated settings survive.
+    Invoke-Registration -Dll $registered -Operation Unregister
+    if (Test-Path -LiteralPath $finalDir) { Remove-Item -LiteralPath $finalDir -Recurse -Force }
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    Remove-Item -LiteralPath $stateFile -Force
+    Write-Host 'UNREGISTERED 2022 target only; shared runtime and other EPLAN targets untouched.'
+    return
+}
+
+if ($state.Phase -ne 'Staged') { throw 'State is not Staged; only Repair/Uninstall/Rollback are valid now.' }
+
+if ($Phase -eq 'Rollback') {
+    if (-not (Test-Path -LiteralPath $stagedDll -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash -ne $state.DllSHA256) {
+        throw 'Staged DLL changed; refuse automatic rollback. Inspect manually.'
+    }
+    Invoke-Registration -Dll $stagedDll -Operation Verify
+    Restore-Station -Backup $state.Backup
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    if (Test-Path -LiteralPath $finalDir) { throw 'Final runtime exists; do not delete it automatically during staged rollback.' }
+    Remove-Item -LiteralPath $stateFile -Force
+    Write-Host 'ROLLED BACK 2022 STATION registration. Shared runtime and 2026 were untouched.'
+    return
+}
+
+if (-not (Test-Path -LiteralPath $stagedDll -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash -ne $state.DllSHA256 -or
+    (Test-Path -LiteralPath $finalDir)) { throw 'Staged DLL hash/state mismatch or final folder already exists.' }
+try {
+    Invoke-Registration -Dll $stagedDll -Operation Verify
+} catch {
+    Write-Warning "Staged DLL is not currently registered; restoring the staged registration before finalize."
+    Invoke-Registration -Dll $stagedDll -Operation Register
+    Invoke-Registration -Dll $stagedDll -Operation Verify
+}
+
+# Keep 2022.staging valid while final registration runs. Moving it first made
+# the STATION registration point at a missing path during the headless launch,
+# so EPLAN exited non-zero even though the register script had written the new
+# path. Copy first, register/verify/self-test the final copy, then remove staging.
+$finalDll = Join-Path $finalDir $dllName
+try {
+    New-Item -ItemType Directory -Path $finalDir -Force | Out-Null
+    foreach ($item in (Get-ChildItem -LiteralPath $stageDir -File -Force)) {
+        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $finalDir $item.Name) -Force
+    }
+    if (-not (Test-Path -LiteralPath $finalDll -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $finalDll -Algorithm SHA256).Hash -ne $state.DllSHA256) {
+        throw 'Final copy hash mismatch.'
+    }
+    Invoke-Registration -Dll $finalDll -Operation Register
+    Invoke-Registration -Dll $finalDll -Operation Verify
+    Invoke-SelfTest
+    $state.Phase = 'Finalized'
+    $state | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+    if (Test-Path -LiteralPath $stageDir) {
+        try { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction Stop }
+        catch { Write-Warning "Finalized, but could not remove staging folder: $stageDir" }
+    }
+    Write-Host "FINALIZED: $finalDll (backup: $($state.Backup))."
+} catch {
+    $failure = $_
+    Write-Warning "Finalize failed: $failure"
+    Assert-Closed
+    Restore-Station -Backup $state.Backup
+    if (Test-Path -LiteralPath $finalDir) { Remove-Item -LiteralPath $finalDir -Recurse -Force }
+    if (Test-Path -LiteralPath $stageDir) {
+        try {
+            Invoke-Registration -Dll $stagedDll -Operation Register
+            Invoke-Registration -Dll $stagedDll -Operation Verify
+            Write-Host 'Staging restored and registered; state remains Staged.'
+        } catch {
+            Write-Warning 'Could not re-register the staged DLL. State remains Staged; re-run Stage from a backup if needed.'
+        }
+    }
+    throw $failure
+}
+) { throw 'Missing/invalid MSI transaction identifier.' }
+    if ($Phase -eq 'MsiCommit') {
+        $journal = Read-MsiJournal
+        if ($null -ne $journal) { Remove-Item -LiteralPath $journalPath -Force }
+        return
+    }
+    Assert-Closed
+    if ($Phase -eq 'MsiRollback') { Undo-MsiSync; return }
+    if (Test-Path -LiteralPath $journalPath) { throw 'Unresolved MSI transaction; inspect the backup and journal first.' }
+    $entries = @(Assert-Payload)
+    $hasState = Test-Path -LiteralPath $stateFile -PathType Leaf
+    $previous = $null
+    $mode = 'Fresh'
+    $finalDll = Join-Path $finalDir $dllName
+    if (Test-Path -LiteralPath $stageDir) { throw 'Existing staging directory; inspect before MSI synchronization.' }
+    if ($hasState) {
+        $previous = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+        if ($previous.Phase -ne 'Finalized' -or $previous.TargetW3u -ne $target.W3u -or
+            -not (Test-Path -LiteralPath $previous.Backup -PathType Container) -or
+            -not (Test-Path -LiteralPath $finalDll -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $finalDll -Algorithm SHA256).Hash -ne $previous.DllSHA256) {
+            throw 'Previous installation state/runtime mismatch; refusing overwrite.'
+        }
+        if (Test-RuntimePayload $finalDir $entries) {
+            # Genuine repair: same full payload; no file replacement or rollback deletion.
+            Invoke-Registration -Dll $finalDll -Operation Register
+            Invoke-Registration -Dll $finalDll -Operation Verify
+            Invoke-SelfTest -ExpectedDll $finalDll
+            Write-Host 'MSI repair verified: all runtime DLLs match current payload.'
+            return
+        }
+        Invoke-Registration -Dll $finalDll -Operation Verify
+        $mode = 'Upgrade'
+    } elseif (Test-Path -LiteralPath $finalDir) {
+        throw 'Untracked final runtime exists; refusing overwrite.'
+    }
+    $backup = Backup-Verified
+    Write-JsonAtomic -Path $journalPath -Value ([pscustomobject]@{
+        TransactionId=$TransactionId; TargetW3u=$target.W3u; Mode=$mode; Backup=$backup
+    })
+    try {
+        Copy-VerifiedPayload -Directory $stageDir -Entries $entries
+        $stageDll = Join-Path $stageDir $dllName
+        Invoke-Registration -Dll $stageDll -Operation Register
+        Invoke-Registration -Dll $stageDll -Operation Verify
+        Invoke-SelfTest -ExpectedDll $stageDll
+        # The active registration is now staging; keep it valid while replacing final.
+        if ($mode -eq 'Upgrade') {
+            Move-Item -LiteralPath $finalDir -Destination (Join-Path $addinRoot ('2022.previous-' + [Guid]::NewGuid().ToString('N')))
+        }
+        Copy-VerifiedPayload -Directory $finalDir -Entries $entries
+        Invoke-Registration -Dll $finalDll -Operation Register
+        Invoke-Registration -Dll $finalDll -Operation Verify
+        Invoke-SelfTest -ExpectedDll $finalDll
+        if (-not (Test-RuntimePayload $finalDir $entries)) { throw 'Final runtime changed after verification.' }
+        $originBackup = if ($previous) { $previous.Backup } else { $backup }
+        Write-JsonAtomic -Path $stateFile -Value ([pscustomobject]@{
+            Phase='Finalized'; TargetW3u=$target.W3u; Backup=$originBackup;
+            DllSHA256=(Get-FileHash -LiteralPath $finalDll -Algorithm SHA256).Hash;
+            RuntimeVersion=[Reflection.AssemblyName]::GetAssemblyName($finalDll).Version.ToString()
+        })
+        Remove-Item -LiteralPath $stageDir -Recurse -Force
+        Write-Host "MSI $mode verified: all runtime DLLs match payload and EPLAN loaded the expected version."
+    } catch {
+        $failure = $_
+        try { Undo-MsiSync } catch { Write-Warning "Compensation failed: $_. Journal and backup retained." }
+        throw $failure
+    }
+    return
 }
 
 Assert-Closed
