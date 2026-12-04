@@ -139,17 +139,12 @@ namespace Oumijia.EplanUi
                 button.BackColor = dark ? Color.FromArgb(51, 56, 63) : Color.FromArgb(230, 238, 248);
                 button.FlatAppearance.BorderColor = border;
             }
-            var tabs = control as TabControl;
-            if (tabs != null)
-            {
-                tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
-                tabs.DrawItem -= DrawTab;
-                tabs.DrawItem += DrawTab;
-            }
             var tree = control as TreeView;
             if (tree != null)
                 foreach (TreeNode node in tree.Nodes) ResetNode(node, text);
             foreach (Control child in control.Controls) Paint(child, dark);
+            var tabs = control as EdzDetailTabs;
+            if (tabs != null) tabs.ApplyPalette(dark);
             var preview = control as EdzPreviewPanel;
             if (preview != null) preview.RefreshSelectionStyle();
         }
@@ -185,18 +180,5 @@ namespace Oumijia.EplanUi
                 ControlPaint.DrawFocusRectangle(e.Graphics, e.Bounds);
         }
 
-        private static void DrawTab(object sender, DrawItemEventArgs e)
-        {
-            var tabs = (TabControl)sender;
-            bool selected = e.Index == tabs.SelectedIndex;
-            Rectangle rect = tabs.GetTabRect(e.Index);
-            using (var brush = new SolidBrush(tabs.BackColor))
-                e.Graphics.FillRectangle(brush, rect);
-            TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, tabs.Font,
-                rect, tabs.ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            if (selected)
-                using (var pen = new Pen(Accent, 2))
-                    e.Graphics.DrawLine(pen, rect.Left + 2, rect.Bottom - 2, rect.Right - 2, rect.Bottom - 2);
-        }
     }
 }

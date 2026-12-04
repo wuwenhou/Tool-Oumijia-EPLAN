@@ -211,17 +211,114 @@ namespace Oumijia.EplanUi
             base.Dispose(disposing);
         }
 
-        internal static TabControl BuildTabs(EdzPreviewPanel preview, ListView properties)
+        internal static Control BuildTabs(EdzPreviewPanel preview, ListView properties)
         {
-            var tabs = new TabControl { Dock = DockStyle.Fill };
-            var detail = new TabPage("Chi tiết") { Padding = new Padding(4) };
-            var all = new TabPage("Thuộc tính (Tất cả)") { Padding = new Padding(4) };
-            detail.Controls.Add(preview);
-            all.Controls.Add(properties);
-            tabs.TabPages.Add(detail);
-            tabs.TabPages.Add(all);
-            tabs.SelectedTab = detail;
-            return tabs;
+            return new EdzDetailTabs(preview, properties);
+        }
+    }
+
+    // The native Windows TabControl paints its own header/unused area, ignoring
+    // BackColor under visual styles. Use a fully themed two-page host instead.
+    // The original gallery and property ListView stay alive across page changes.
+    internal sealed class EdzDetailTabs : UserControl
+    {
+        private readonly Panel _header = new Panel { Dock = DockStyle.Top, Height = 35 };
+        private readonly Panel _line = new Panel { Dock = DockStyle.Top, Height = 1 };
+        private readonly Panel _body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4) };
+        private readonly Panel _detailPage = new Panel { Dock = DockStyle.Fill };
+        private readonly Panel _propertiesPage = new Panel { Dock = DockStyle.Fill };
+        private readonly Button _detailButton = NewTab("Chi tiết", 110);
+        private readonly Button _propertiesButton = NewTab("Thuộc tính (Tất cả)", 180);
+        private int _selected;
+        private bool _dark;
+
+        internal EdzDetailTabs(EdzPreviewPanel preview, ListView properties)
+        {
+            Dock = DockStyle.Fill;
+            AutoScaleMode = AutoScaleMode.Inherit;
+            AccessibleName = "Chi tiết và thuộc tính linh kiện";
+            _detailButton.Dock = DockStyle.Left;
+            _propertiesButton.Dock = DockStyle.Left;
+            _header.Controls.Add(_propertiesButton);
+            _header.Controls.Add(_detailButton);
+            _detailPage.Controls.Add(preview);
+            _propertiesPage.Controls.Add(properties);
+            _body.Controls.Add(_propertiesPage);
+            _body.Controls.Add(_detailPage);
+            Controls.Add(_body);
+            Controls.Add(_line);
+            Controls.Add(_header);
+            _detailButton.Click += (s, e) => SelectPage(0);
+            _propertiesButton.Click += (s, e) => SelectPage(1);
+            _detailButton.KeyDown += NavigateTabs;
+            _propertiesButton.KeyDown += NavigateTabs;
+            SelectPage(0);
+        }
+
+        private static Button NewTab(string text, int width)
+        {
+            return new Button
+            {
+                Text = text, Width = width, FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false, TextAlign = ContentAlignment.MiddleCenter,
+                TabStop = true, AccessibleName = text, AccessibleRole = AccessibleRole.PushButton,
+                AutoEllipsis = true
+            };
+        }
+
+        internal int SelectedPage { get { return _selected; } }
+
+        internal void SelectPage(int index)
+        {
+            if (index != 0 && index != 1) throw new ArgumentOutOfRangeException("index");
+            _selected = index;
+            _detailPage.Visible = index == 0;
+            _propertiesPage.Visible = index == 1;
+            if (index == 0) _detailPage.BringToFront();
+            else _propertiesPage.BringToFront();
+            _detailButton.AccessibleDescription = index == 0 ? "Đang chọn" : "Chưa chọn";
+            _propertiesButton.AccessibleDescription = index == 1 ? "Đang chọn" : "Chưa chọn";
+            ApplyPalette(_dark);
+        }
+
+        private void NavigateTabs(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Left && e.KeyCode != Keys.Right &&
+                e.KeyCode != Keys.Home && e.KeyCode != Keys.End) return;
+            int next = e.KeyCode == Keys.Home ? 0 : e.KeyCode == Keys.End ? 1 : 1 - _selected;
+            SelectPage(next);
+            (next == 0 ? _detailButton : _propertiesButton).Focus();
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+
+        internal void ApplyPalette(bool dark)
+        {
+            _dark = dark;
+            Color strip = dark ? Color.FromArgb(39, 42, 46) : Color.FromArgb(241, 245, 250);
+            Color text = dark ? Color.FromArgb(232, 235, 239) : Color.FromArgb(27, 34, 44);
+            Color edge = dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213);
+            BackColor = _header.BackColor = _body.BackColor = _detailPage.BackColor = _propertiesPage.BackColor = strip;
+            ForeColor = _header.ForeColor = text;
+            _line.BackColor = edge;
+            PaintTab(_detailButton, _selected == 0, dark, strip, text, edge);
+            PaintTab(_propertiesButton, _selected == 1, dark, strip, text, edge);
+            Invalidate(true);
+        }
+
+        private static void PaintTab(Button button, bool selected, bool dark, Color strip, Color text, Color edge)
+        {
+            Color accent = Color.FromArgb(0, 102, 204);
+            button.UseVisualStyleBackColor = false;
+            button.FlatStyle = FlatStyle.Flat;
+            button.BackColor = selected ? accent : strip;
+            button.ForeColor = selected ? Color.White : text;
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = selected ? accent : edge;
+            button.FlatAppearance.MouseOverBackColor = selected ? accent :
+                (dark ? Color.FromArgb(59, 65, 73) : Color.FromArgb(218, 232, 248));
+            button.FlatAppearance.MouseDownBackColor = selected ? Color.FromArgb(0, 80, 170) :
+                (dark ? Color.FromArgb(65, 74, 87) : Color.FromArgb(199, 219, 242));
         }
     }
 }

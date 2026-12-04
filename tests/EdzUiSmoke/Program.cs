@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using Oumijia.EplanUi;
 
 internal static class Program
@@ -50,6 +51,26 @@ internal static class Program
         finally { foreach (var image in items) image.Dispose(); }
     }
 
+    private static void CheckTabs()
+    {
+        using (var preview = new EdzPreviewPanel())
+        using (var props = new ListView())
+        using (var tabs = (EdzDetailTabs)EdzPreviewPanel.BuildTabs(preview, props))
+        {
+            props.Items.Add(new ListViewItem("Preserve this property"));
+            Assert(tabs.SelectedPage == 0, "preview tab default");
+            tabs.ApplyPalette(true);
+            Assert(tabs.BackColor.ToArgb() == Color.FromArgb(39, 42, 46).ToArgb(), "dark tab surface");
+            tabs.SelectPage(1);
+            Assert(tabs.SelectedPage == 1 && props.Items.Count == 1, "properties page preserves data");
+            tabs.ApplyPalette(false);
+            Assert(tabs.SelectedPage == 1 && tabs.BackColor.ToArgb() == Color.FromArgb(241, 245, 250).ToArgb(), "light switch preserves selected tab");
+            tabs.ApplyPalette(true);
+            tabs.SelectPage(0);
+            Assert(tabs.SelectedPage == 0 && props.Items[0].Text == "Preserve this property", "tab round trip preserves data");
+        }
+    }
+
     [STAThread]
     private static int Main()
     {
@@ -87,7 +108,8 @@ internal static class Program
             big[16] = 0x7f; big[17] = 0xff; big[18] = 0xff; big[19] = 0xff;
             File.WriteAllBytes(local, big);
             CheckEmpty(EdzPreviewImages.FromLocalFile(local, CancellationToken.None), "oversize raster header");
-            Console.WriteLine("PASS all synthetic preview tests; no EPLAN API used.");
+            CheckTabs();
+            Console.WriteLine("PASS all synthetic preview and tab tests; no EPLAN API used.");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
