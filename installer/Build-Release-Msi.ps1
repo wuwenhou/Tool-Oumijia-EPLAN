@@ -68,6 +68,15 @@ if (-not (Test-Path -LiteralPath (Join-Path $payload 'OumijiaRegister2022.cs') -
     throw 'Payload layout is invalid for Install-2022.ps1.'
 }
 
+# Fail the build BEFORE packing if any script in the actual MSI payload cannot parse.
+foreach ($script in @(Get-ChildItem -LiteralPath $work -Filter '*.ps1' -File -Recurse)) {
+    $tokens = $null
+    $parseErrors = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors.Count -gt 0) { throw ("Payload syntax errors in " + $script.Name + ": " + ($parseErrors | Out-String)) }
+    Write-Host "PASS payload syntax: $($script.Name)"
+}
+
 # --- WiX authoring (deterministic component GUIDs, per-user HKCU keypaths) ---
 $ids = New-Object 'System.Collections.Generic.List[string]'
 function Emit([string]$path, [string]$rel, [string]$id, [string]$name) {

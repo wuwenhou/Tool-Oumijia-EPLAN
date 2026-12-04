@@ -7,7 +7,7 @@ on:
       - 'src/Oumijia.EdzReader/**'
       - 'tests/EdzUiSmoke/**'
       - 'installer/**'
-      - 'tools/install-all/Install-2022.ps1'
+      - 'tools/install-all/**'
       - '.github/workflows/edz-ui-checks.yml'
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($path in @('installer/Msi-2022.ps1','installer/Build-Release-Msi.ps1','tools/install-all/Install-2022.ps1')) {
+          foreach ($path in @('installer/Msi-2022.ps1','installer/Build-Release-Msi.ps1','tools/install-all/Install-2022.ps1','tools/install-all/EplanTargets.ps1')) {
             $tokens = $null
             $errors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path, [ref]$tokens, [ref]$errors)
