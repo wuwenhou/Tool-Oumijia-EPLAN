@@ -181,7 +181,9 @@ function Write-JsonAtomic {
     try {
         $Value | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temp -Encoding UTF8
         if (Test-Path -LiteralPath $Path -PathType Leaf) {
-            [IO.File]::Replace($temp, $Path, $null)
+            $previousJson = $temp + '.previous'
+            [IO.File]::Replace($temp, $Path, $previousJson)
+            if (Test-Path -LiteralPath $previousJson -PathType Leaf) { Remove-Item -LiteralPath $previousJson -Force -ErrorAction SilentlyContinue }
         } else {
             [IO.File]::Move($temp, $Path)
         }

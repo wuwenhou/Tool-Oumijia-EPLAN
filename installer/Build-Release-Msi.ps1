@@ -30,6 +30,11 @@ function Token([string]$s) {
     } finally { $sha.Dispose() }
 }
 
+foreach ($name in @('Oumijia.EplAddin.EDZ.dll','Oumijia.EplanUi.dll','Oumijia.EdzReader.dll')) {
+    $actualVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $buildDir $name)).Version.ToString()
+    if ($actualVersion -ne '0.8.0.0') { throw "Unexpected Tool assembly version: $name ($actualVersion); rebuild the candidate." }
+}
+
 # --- Payload: only freshly built DLLs, with an explicit source/hash manifest ---
 $payload = Join-Path $work 'install-all\payload\2022'
 New-Item -ItemType Directory -Path $payload -Force | Out-Null
