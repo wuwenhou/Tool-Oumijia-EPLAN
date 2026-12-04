@@ -87,8 +87,8 @@ namespace Oumijia.EplanUi
             if (!button.Enabled && button.Parent != null)
             {
                 button.BackColor = button.Parent.BackColor;
-                button.ForeColor = SystemColors.GrayText;
-                button.FlatAppearance.BorderColor = SystemColors.GrayText;
+                button.ForeColor = button.BackColor.GetBrightness() < 0.5f ? Color.FromArgb(170, 177, 186) : Color.FromArgb(99, 109, 121);
+                button.FlatAppearance.BorderColor = button.ForeColor;
             }
         }
 

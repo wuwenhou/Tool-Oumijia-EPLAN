@@ -231,12 +231,14 @@ namespace Oumijia.EplanUi
         private readonly EdzTabButton _propertiesButton = NewTab("Thuộc tính (Tất cả)", 180);
         private int _selected;
         private bool _dark;
+        private readonly ListView _properties;
 
         internal EdzDetailTabs(EdzPreviewPanel preview, ListView properties)
         {
             Dock = DockStyle.Fill;
             AutoScaleMode = AutoScaleMode.Inherit;
             AccessibleName = "Chi tiết và thuộc tính linh kiện";
+            _properties = properties;
             _detailButton.Dock = DockStyle.Left;
             _propertiesButton.Dock = DockStyle.Left;
             _header.Controls.Add(_propertiesButton);
@@ -276,7 +278,14 @@ namespace Oumijia.EplanUi
             _detailPage.Visible = index == 0;
             _propertiesPage.Visible = index == 1;
             if (index == 0) _detailPage.BringToFront();
-            else _propertiesPage.BringToFront();
+            else
+            {
+                _propertiesPage.BringToFront();
+                _propertiesPage.PerformLayout();
+                EdzDialogStyle.AdjustDetailsColumns(_properties);
+                var list = _properties as EdzPropertyList;
+                if (list != null) list.FitColumnsAfterLayout();
+            }
             _detailButton.AccessibleDescription = index == 0 ? "Đang chọn" : "Chưa chọn";
             _propertiesButton.AccessibleDescription = index == 1 ? "Đang chọn" : "Chưa chọn";
             ApplyPalette(_dark);

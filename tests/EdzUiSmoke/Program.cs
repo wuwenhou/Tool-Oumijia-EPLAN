@@ -69,9 +69,13 @@ internal static class Program
         using (var props = new EdzPropertyList())
         using (var tabs = (EdzDetailTabs)EdzPreviewPanel.BuildTabs(preview, props))
         {
+            EdzDialogStyle.ApplyDetails(props);
+            Assert(EdzDialogStyle.ValueColumnWidth(600, 190) == 408, "value column fills available viewport");
+            Assert(EdzDialogStyle.ValueColumnWidth(320, 250) == 120, "value column minimum width");
             props.Items.Add(new ListViewItem("Preserve this property"));
             Assert(tabs.SelectedPage == 0, "preview tab default");
             Assert(props.HeaderStyle == ColumnHeaderStyle.None, "native property header disabled");
+            Assert(props.ShowItemToolTips, "full value tooltip enabled");
             var header = FindControl<EdzPropertyHeader>(tabs);
             Assert(header != null, "custom property header present");
             header.ApplyPalette(true);

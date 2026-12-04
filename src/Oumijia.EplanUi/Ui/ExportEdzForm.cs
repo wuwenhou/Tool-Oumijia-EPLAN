@@ -40,9 +40,9 @@ namespace Oumijia.EplanUi
         // ----- hàng trên
         private readonly Label _dbLabel = new Label();
         private readonly TextBox _searchBox = new TextBox();
-        private readonly Button _btnSelectAll = new Button();
-        private readonly Button _btnClear = new Button();
-        private readonly Button _btnFromPartsMgmt = new Button();
+        private readonly Button _btnSelectAll = new EdzActionButton();
+        private readonly Button _btnClear = new EdzActionButton();
+        private readonly Button _btnFromPartsMgmt = new EdzActionButton();
         private readonly Label _hintLabel = new Label();
 
         // ----- giữa: cây + chi tiết
@@ -66,15 +66,15 @@ namespace Oumijia.EplanUi
         private readonly Label _recordsHint = new Label();
         private readonly RadioButton _rbSingle = new RadioButton();
         private readonly TextBox _fileTarget = new TextBox();
-        private readonly Button _browseFile = new Button();
+        private readonly Button _browseFile = new EdzActionButton();
         private readonly RadioButton _rbPerPart = new RadioButton();
         private readonly TextBox _folderTarget = new TextBox();
-        private readonly Button _browseFolder = new Button();
+        private readonly Button _browseFolder = new EdzActionButton();
         private readonly Label _targetPreview = new Label();
 
         // ----- đáy
         private readonly Label _countLabel = new Label();
-        private readonly Button _exportButton = new Button();
+        private readonly Button _exportButton = new EdzActionButton();
         private readonly TextBox _log = new TextBox();
         private Panel _bottomPanel;
 
@@ -1180,6 +1180,7 @@ namespace Oumijia.EplanUi
         {
             var item = new ListViewItem(name ?? string.Empty);
             item.SubItems.Add(string.IsNullOrWhiteSpace(value) ? "—" : value);
+            item.ToolTipText = item.SubItems[1].Text;
             _details.Items.Add(item);
         }
 

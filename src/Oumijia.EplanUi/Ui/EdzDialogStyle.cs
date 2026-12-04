@@ -103,6 +103,7 @@ namespace Oumijia.EplanUi
             details.FullRowSelect = true;
             details.MultiSelect = false;
             details.HideSelection = false;
+            details.ShowItemToolTips = true;
             details.HeaderStyle = ColumnHeaderStyle.None; // header painted by EdzPropertyHeader
             if (details.Columns.Count == 0)
             {
@@ -133,18 +134,16 @@ namespace Oumijia.EplanUi
 
         public static void AdjustDetailsColumns(ListView details)
         {
-            try
-            {
-                if (details.Columns.Count >= 2 && details.ClientSize.Width > 0)
-                {
-                    details.Columns[1].Width = Math.Max(120,
-                        details.ClientSize.Width - details.Columns[0].Width - 26);
-                }
-            }
-            catch
-            {
-                // keep the default width while the control is not laid out yet
-            }
+            if (details.IsDisposed || !details.Visible || details.Columns.Count < 2 ||
+                details.ClientSize.Width < 240) return;
+            int width = ValueColumnWidth(details.ClientSize.Width, details.Columns[0].Width);
+            if (details.Columns[1].Width != width) details.Columns[1].Width = width;
+        }
+
+        internal static int ValueColumnWidth(int viewportWidth, int nameWidth)
+        {
+            // ClientSize already excludes the visible native scrollbar.
+            return Math.Max(120, viewportWidth - nameWidth - 2);
         }
 
         /// <summary>Short tree-row text; the full value stays in the node tooltip.</summary>
@@ -179,6 +178,33 @@ namespace Oumijia.EplanUi
     internal sealed class EdzPropertyList : ListView
     {
         internal event EventHandler ViewportChanged;
+        private bool _fitPending;
+
+        internal void FitColumnsAfterLayout()
+        {
+            if (_fitPending || !Visible || !IsHandleCreated || IsDisposed) return;
+            _fitPending = true;
+            BeginInvoke((MethodInvoker)delegate
+            {
+                _fitPending = false;
+                if (!IsDisposed && Visible) EdzDialogStyle.AdjustDetailsColumns(this);
+            });
+        }
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            FitColumnsAfterLayout();
+        }
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            FitColumnsAfterLayout();
+        }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            FitColumnsAfterLayout();
+        }
         [DllImport("user32.dll")]
         private static extern int GetScrollPos(IntPtr hwnd, int bar);
         internal int HorizontalOffset
@@ -319,6 +345,24 @@ namespace Oumijia.EplanUi
                 if (propertyList != null) propertyList.ViewportChanged -= ListChanged;
             }
             base.Dispose(disposing);
+        }
+    }
+    // Windows draws disabled Button text with a system palette even when the
+    // application's dark theme is active. Paint that state explicitly only.
+    internal sealed class EdzActionButton : Button
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Enabled) { base.OnPaint(e); return; }
+            bool dark = BackColor.GetBrightness() < 0.5f;
+            Color foreground = dark ? Color.FromArgb(170, 177, 186) : Color.FromArgb(99, 109, 121);
+            Color border = dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213);
+            e.Graphics.Clear(BackColor);
+            using (var pen = new Pen(border))
+                e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, Width - 1), Math.Max(0, Height - 1));
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, foreground,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
     }
 }

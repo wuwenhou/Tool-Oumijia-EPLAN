@@ -21,7 +21,7 @@ namespace Oumijia.EplanUi
 
         private readonly TreeView _tree = new TreeView();
         private readonly TextBox _log = new TextBox();
-        private readonly Button _startButton = new Button();
+        private readonly Button _startButton = new EdzActionButton();
         private readonly SplitContainer _split = new SplitContainer();
         private readonly Label _detailsHeader = new Label();
         private readonly ListView _details = new EdzPropertyList();
@@ -62,13 +62,13 @@ namespace Oumijia.EplanUi
                 Padding = new Padding(0, 4, 0, 0)
             };
 
-            Button btnAddFiles = new Button { Text = "Thêm tệp…", Width = 104, Height = EdzDialogStyle.ToolbarButtonHeight };
+            Button btnAddFiles = new EdzActionButton { Text = "Thêm tệp…", Width = 104, Height = EdzDialogStyle.ToolbarButtonHeight };
             btnAddFiles.Click += OnAddFilesClicked;
-            Button btnAddFolder = new Button { Text = "Thêm thư mục…", Width = 124, Height = EdzDialogStyle.ToolbarButtonHeight };
+            Button btnAddFolder = new EdzActionButton { Text = "Thêm thư mục…", Width = 124, Height = EdzDialogStyle.ToolbarButtonHeight };
             btnAddFolder.Click += OnAddFolderClicked;
-            Button btnRemove = new Button { Text = "Xóa gói chọn", Width = 112, Height = EdzDialogStyle.ToolbarButtonHeight };
+            Button btnRemove = new EdzActionButton { Text = "Xóa gói chọn", Width = 112, Height = EdzDialogStyle.ToolbarButtonHeight };
             btnRemove.Click += OnRemoveClicked;
-            Button btnClear = new Button { Text = "Xóa hết", Width = 82, Height = EdzDialogStyle.ToolbarButtonHeight };
+            Button btnClear = new EdzActionButton { Text = "Xóa hết", Width = 82, Height = EdzDialogStyle.ToolbarButtonHeight };
             btnClear.Click += delegate
             {
                 _tree.Nodes.Clear();
@@ -78,10 +78,10 @@ namespace Oumijia.EplanUi
                 Log("Đã xóa toàn bộ danh sách.");
             };
 
-            Button btnCheckAll = new Button { Text = "Chọn hết", Width = 84, Height = EdzDialogStyle.ToolbarButtonHeight };
+            Button btnCheckAll = new EdzActionButton { Text = "Chọn hết", Width = 84, Height = EdzDialogStyle.ToolbarButtonHeight };
             btnCheckAll.Click += delegate { SetAllPartsChecked(true); };
 
-            Button btnUncheckAll = new Button { Text = "Bỏ chọn", Width = 84, Height = EdzDialogStyle.ToolbarButtonHeight };
+            Button btnUncheckAll = new EdzActionButton { Text = "Bỏ chọn", Width = 84, Height = EdzDialogStyle.ToolbarButtonHeight };
             btnUncheckAll.Click += delegate { SetAllPartsChecked(false); };
 
             EdzDialogStyle.ApplyToolbarButton(btnAddFiles);
@@ -540,6 +540,7 @@ namespace Oumijia.EplanUi
         {
             ListViewItem row = new ListViewItem(name);
             row.SubItems.Add(OrEmpty(value));
+            row.ToolTipText = row.SubItems[1].Text;
             _details.Items.Add(row);
         }
 
