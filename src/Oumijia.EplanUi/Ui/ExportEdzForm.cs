@@ -1025,7 +1025,11 @@ namespace Oumijia.EplanUi
                     {
                         string macro = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_GROUPSYMBOLMACRO);
                         if (EdzPreviewImages.IsSchematicMacro(macro))
-                            _preview.SetSchematic(() => EdzSchematicView.FromLocalReference(macro));
+                        {
+                            Action<string> report = message => EdzPreviewPanel.WriteSchematicTrace(Log,
+                                "Export " + entry.Number + " | " + macro + " | " + message);
+                            _preview.SetSchematic(() => EdzSchematicView.FromLocalReference(macro, report), report);
+                        }
                     }
                     catch (Exception) { /* optional preview */ }
 

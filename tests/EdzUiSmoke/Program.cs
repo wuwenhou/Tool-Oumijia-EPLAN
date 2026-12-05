@@ -63,6 +63,50 @@ internal static class Program
         return null;
     }
 
+    private static void CheckSchematicSelector()
+    {
+        using (var form = new Form { ClientSize = new Size(420, 220), ShowInTaskbar = false })
+        using (var preview = new EdzPreviewPanel())
+        {
+            form.Controls.Add(preview);
+            var trace = new List<string>();
+            var view = new Label { Text = "Synthetic view (not a real schematic)" };
+            preview.SetSchematic(() => view, trace.Add);
+            form.Show();
+            Application.DoEvents();
+            var selector = FindButton(preview, "Xem sơ đồ điện từ macro EPLAN");
+            Assert(selector != null && selector.Visible && selector.Height > 0, "schematic selector visible");
+            preview.ReplaceImages(new[] { new Bitmap(16, 16) });
+            Assert(ReferenceEquals(selector, FindButton(preview, "Xem sơ đồ điện từ macro EPLAN")), "selector stable across raster refresh");
+            selector.PerformClick();
+            Application.DoEvents();
+            Assert(trace.Contains("selector.click") && view.Visible && view.Width > 0 && view.Height > 0, "schematic click switches visible host");
+            preview.ReplaceImages(new[] { new Bitmap(16, 16) });
+            Assert(view.Visible && !view.IsDisposed, "raster completion preserves schematic view");
+            var image = FindButton(preview, "Xem ảnh 1");
+            Assert(image != null, "image selector remains available");
+            image.PerformClick();
+            Assert(!view.Visible, "image selection switches back");
+            selector.PerformClick();
+            Assert(view.Visible, "schematic can reopen");
+            preview.Clear("test");
+            Assert(view.IsDisposed && !selector.Visible, "part change disposes schematic and hides selector");
+            form.Close();
+        }
+    }
+
+    private static Button FindButton(Control root, string name)
+    {
+        var button = root as Button;
+        if (button != null && button.AccessibleName == name) return button;
+        foreach (Control child in root.Controls)
+        {
+            var found = FindButton(child, name);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     private static void CheckTabs()
     {
         using (var preview = new EdzPreviewPanel())
@@ -159,6 +203,7 @@ internal static class Program
             Assert(EdzPreviewImages.ReadSchematicMacro(macroArchive, "A", "items/partxml/a.xml", "OTHER/a.ema", CancellationToken.None) == null, "unrelated part macro rejected");
             Assert(EdzPreviewImages.ReadSchematicMacro(macroArchive, "A", "items/partxml/a.xml", "a.ema", CancellationToken.None) == null, "ambiguous basename not guessed");
             CheckTabs();
+            CheckSchematicSelector();
             Console.WriteLine("PASS all synthetic preview and tab tests; no EPLAN API used.");
             return 0;
         }

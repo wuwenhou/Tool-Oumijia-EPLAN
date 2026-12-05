@@ -449,7 +449,11 @@ namespace Oumijia.EplanUi
                         _preview.LoadImages(token => EdzPreviewImages.FromArchive(path, key, xml, token));
                         string macro = ReadProperty(partInfo, "ARTICLE_GROUPSYMBOLMACRO");
                         if (EdzPreviewImages.MacroRelativePath(macro) != null)
-                            _preview.SetSchematic(() => EdzSchematicView.FromArchive(path, key, xml, macro));
+                        {
+                            Action<string> report = message => EdzPreviewPanel.WriteSchematicTrace(Log,
+                                "Import " + partInfo.PartNumber + " | " + macro + " | " + message);
+                            _preview.SetSchematic(() => EdzSchematicView.FromArchive(path, key, xml, macro, report), report);
+                        }
                     }
                 }
             }

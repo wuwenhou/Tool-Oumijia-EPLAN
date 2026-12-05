@@ -19,7 +19,7 @@ namespace Oumijia.EplanUi
         private const int MaxMacroBytes = 16 * 1024 * 1024;
         private readonly Panel _canvas = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
         private readonly System.Windows.Forms.Label _message = new System.Windows.Forms.Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
-        private readonly FlowLayoutPanel _tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, WrapContents = false };
+        private readonly FlowLayoutPanel _tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, WrapContents = true, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly ComboBox _representation = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 112 };
         private readonly NumericUpDown _variant = new NumericUpDown { Minimum = 1, Maximum = 16, Width = 45 };
         private readonly Button _load = new EdzActionButton { Text = "Xem", Width = 52 };
@@ -36,10 +36,13 @@ namespace Oumijia.EplanUi
         private Func<CancellationToken, byte[]> _read;
         private readonly string _extension;
         private readonly string _localReference;
+        private readonly Action<string> _report;
+        private bool _paintReported;
 
-        private EdzSchematicView(string localReference, string extension, Func<CancellationToken, byte[]> read)
+        private EdzSchematicView(string localReference, string extension, Func<CancellationToken, byte[]> read, Action<string> report)
         {
             _localReference = localReference;
+            _report = report;
             _extension = extension;
             _read = read;
             _representation.Items.AddRange(new object[] { "Nhiều dây", "Một dây", "Tổng quan" });
@@ -59,15 +62,15 @@ namespace Oumijia.EplanUi
             _message.Text = "Đang chuẩn bị macro…";
         }
 
-        internal static Control FromArchive(string archive, string key, string xml, string reference)
+        internal static Control FromArchive(string archive, string key, string xml, string reference, Action<string> report)
         {
             return new EdzSchematicView(null, Path.GetExtension(reference).ToLowerInvariant(),
-                token => EdzPreviewImages.ReadSchematicMacro(archive, key, xml, reference, token));
+                token => EdzPreviewImages.ReadSchematicMacro(archive, key, xml, reference, token), report);
         }
 
-        internal static Control FromLocalReference(string reference)
+        internal static Control FromLocalReference(string reference, Action<string> report)
         {
-            return new EdzSchematicView(reference, null, null);
+            return new EdzSchematicView(reference, null, null, report);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -78,10 +81,21 @@ namespace Oumijia.EplanUi
             BeginInvoke((MethodInvoker)StartLoad);
         }
 
+        private void Report(string message)
+        {
+            try { if (_report != null) _report(message); } catch { }
+        }
+
+        private void ReportException(string stage, Exception ex)
+        {
+            Report(stage + ": " + ex.GetType().FullName + " (0x" + ex.HResult.ToString("X8") + ") " + ex.Message);
+        }
+
         private async void StartLoad()
         {
             if (_disposed) return;
             _loadRunning = true;
+            Report("load.start");
             try
             {
                 if (_read != null)
@@ -103,13 +117,15 @@ namespace Oumijia.EplanUi
                 }
                 else
                 {
+                    Report("local.reference: " + _localReference);
                     _path = ResolveLocal(_localReference);
                     if (_path == null) { Fail("Macro chưa có trên ổ đĩa cục bộ hoặc không được hỗ trợ."); return; }
                 }
+                Report("load.ok: " + _path);
                 _load.Enabled = true;
                 Render();
             }
-            catch (Exception) { if (!_disposed) Fail("Không đọc được macro sơ đồ."); }
+            catch (Exception ex) { if (!_disposed) { ReportException("load.error", ex); Fail("Không đọc được macro sơ đồ."); } }
             finally
             {
                 _loadRunning = false;
@@ -139,6 +155,8 @@ namespace Oumijia.EplanUi
         {
             if (_disposed || _path == null) return;
             ReleaseDrawing();
+            _paintReported = false;
+            Report("render.start: representation=" + _representation.SelectedIndex + ", variant=" + _variant.Value);
             try
             {
                 var selection = new SelectionSet { LockProjectByDefault = false };
@@ -151,19 +169,22 @@ namespace Oumijia.EplanUi
                 var kind = _representation.SelectedIndex == 1 ? WindowMacro.Enums.RepresentationType.SingleLine :
                     _representation.SelectedIndex == 2 ? WindowMacro.Enums.RepresentationType.Overview :
                     WindowMacro.Enums.RepresentationType.MultiLine;
+                Report("render.project.ok");
                 _drawing = new DrawingService
                 {
                     MacroPreview = true, DrawConnections = true, CenterView = true,
                     DrawBackGround = false, UseThumbnail = false
                 };
                 _drawing.CreateDisplayList(_path, "", kind, (int)_variant.Value - 1, project);
+                Report("render.display-list.ok");
                 _drawing.ZoomAll();
                 _message.Visible = false;
                 _fit.Enabled = _plus.Enabled = _minus.Enabled = true;
                 _canvas.Invalidate();
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                ReportException("render.error", ex);
                 ReleaseDrawing();
                 Fail("Không render được kiểu biểu diễn / biến thể này. Chọn kiểu khác hoặc kiểm tra dữ liệu macro.");
             }
@@ -172,8 +193,17 @@ namespace Oumijia.EplanUi
         private void PaintSchematic(object sender, PaintEventArgs e)
         {
             if (_drawing == null || _disposed) return;
-            try { _drawing.DrawDisplayList(e, _canvas.ClientRectangle); }
-            catch (Exception) { ReleaseDrawing(); Fail("EPLAN không thể vẽ macro này."); }
+            if (_canvas.ClientSize.Width <= 0 || _canvas.ClientSize.Height <= 0) return;
+            try
+            {
+                _drawing.DrawDisplayList(e, _canvas.ClientRectangle);
+                if (!_paintReported)
+                {
+                    _paintReported = true;
+                    Report("paint.ok: " + _canvas.ClientSize.Width + "x" + _canvas.ClientSize.Height);
+                }
+            }
+            catch (Exception ex) { ReportException("paint.error", ex); ReleaseDrawing(); Fail("EPLAN không thể vẽ macro này."); }
         }
 
         private void Zoom(Action<DrawingService> action)
@@ -186,6 +216,7 @@ namespace Oumijia.EplanUi
         private void Fail(string message)
         {
             _fit.Enabled = _plus.Enabled = _minus.Enabled = false;
+            Report("view.message: " + message);
             _message.Text = message;
             _message.Visible = true;
             _message.BringToFront();

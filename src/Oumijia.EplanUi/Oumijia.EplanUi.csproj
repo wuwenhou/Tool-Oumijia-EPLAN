@@ -10,8 +10,8 @@
     <RootNamespace>Oumijia.EplanUi</RootNamespace>
     <AssemblyName>Oumijia.EplanUi</AssemblyName>
     <Version>0.8.0</Version>
-    <AssemblyVersion>0.8.0.5</AssemblyVersion>
-    <FileVersion>0.8.0.5</FileVersion>
+    <AssemblyVersion>0.8.0.6</AssemblyVersion>
+    <FileVersion>0.8.0.6</FileVersion>
     <Authors>wuwenhou</Authors>
     <Company>Tool Oumijia</Company>
     <Product>Tool Oumijia (EPLAN)</Product>

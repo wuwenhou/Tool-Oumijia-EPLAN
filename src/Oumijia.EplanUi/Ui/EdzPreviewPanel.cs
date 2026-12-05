@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Windows.Forms;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,7 +36,15 @@ namespace Oumijia.EplanUi
         private bool _closed;
         private Func<Control> _schematicFactory;
         private Control _schematic;
-        private Button _schematicButton;
+        private readonly Button _schematicButton = new Button
+        {
+            Text = "Sơ đồ điện", Height = 34, Dock = DockStyle.Top,
+            FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
+            AccessibleName = "Xem sơ đồ điện từ macro EPLAN", Visible = false
+        };
+        private Action<string> _schematicReport;
+        private readonly Panel _schematicHost = new Panel { Dock = DockStyle.Fill, Visible = false };
+        private readonly Panel _imageHost = new Panel { Dock = DockStyle.Fill };
         private bool _schematicSelected;
         private readonly Panel _stage;
         private readonly Button _zoom = new Button { Text = "⤢", Width = 32, Height = 28, Dock = DockStyle.Right, Enabled = false };
@@ -50,11 +59,19 @@ namespace Oumijia.EplanUi
             _stage = stage;
             var toolbar = new Panel { Dock = DockStyle.Top, Height = 28 };
             toolbar.Controls.Add(_zoom);
-            stage.Controls.Add(_main);
-            stage.Controls.Add(_empty);
-            stage.Controls.Add(toolbar);
+            // Two mutually exclusive view hosts; no overlapping fill controls
+            // with a toolbar inside the same docking sequence.
+            _imageHost.Controls.Add(_main);
+            _imageHost.Controls.Add(_empty);
+            _imageHost.Controls.Add(toolbar);
+            stage.Controls.Add(_imageHost);
+            stage.Controls.Add(_schematicHost);
+            var selectors = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2) };
+            selectors.Controls.Add(_thumbs);
+            selectors.Controls.Add(_schematicButton);
+            _schematicButton.Click += (s, e) => SelectSchematic();
             grid.Controls.Add(stage, 0, 0);
-            grid.Controls.Add(_thumbs, 1, 0);
+            grid.Controls.Add(selectors, 1, 0);
             Controls.Add(grid);
             _zoom.Click += (s, e) => ShowFullImage();
             _main.DoubleClick += (s, e) => ShowFullImage();
@@ -67,6 +84,8 @@ namespace Oumijia.EplanUi
             _pending = null;
             if (_activeCancel != null) _activeCancel.Cancel();
             _schematicFactory = null;
+            _schematicReport = null;
+            _schematicButton.Visible = false;
             CloseSchematic();
             ReplaceImages(null);
             _empty.Text = message;
@@ -150,7 +169,7 @@ namespace Oumijia.EplanUi
                 thumbnail.Click += (s, e) => SelectImage(image);
                 _thumbs.Controls.Add(thumbnail);
             }
-            AddSchematicButton();
+            // Image completion must not recreate the schematic selector or reset its view.
             _empty.Visible = !_schematicSelected && _images.Count == 0;
             _main.Visible = !_schematicSelected && _images.Count > 0;
             _zoom.Enabled = !_schematicSelected && _images.Count > 0;
@@ -159,65 +178,81 @@ namespace Oumijia.EplanUi
         }
 
         // Explicit selection only: do not open/render a macro during tree scrolling.
-        internal void SetSchematic(Func<Control> factory)
+        internal void SetSchematic(Func<Control> factory, Action<string> report = null)
         {
+            CloseSchematic();
             _schematicFactory = factory;
-            if (_schematicButton != null && !_schematicButton.IsDisposed)
-            {
-                _thumbs.Controls.Remove(_schematicButton);
-                _schematicButton.Dispose();
-            }
-            AddSchematicButton();
+            _schematicReport = report;
+            _schematicButton.Visible = factory != null;
+            _schematicButton.Enabled = factory != null;
+            RefreshSelectionStyle();
         }
 
-        private void AddSchematicButton()
+        private void Report(string message)
         {
-            _schematicButton = null;
-            if (_schematicFactory == null) return;
-            _schematicButton = new Button
-            {
-                Text = "Sơ đồ điện", Width = 92, Height = 72,
-                FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
-                BackColor = BackColor, ForeColor = ForeColor,
-                Margin = new Padding(2, 2, 2, 6),
-                AccessibleName = "Xem sơ đồ điện từ macro EPLAN"
-            };
-            _schematicButton.Click += (s, e) => SelectSchematic();
-            _thumbs.Controls.Add(_schematicButton);
+            try { if (_schematicReport != null) _schematicReport(message); } catch { }
         }
 
         private void SelectSchematic()
         {
             if (_schematicFactory == null || _closed) return;
-            if (_schematic == null)
+            Report("selector.click");
+            _schematicSelected = true;
+            // Switch immediately, before native file IO or API work.
+            _imageHost.Hide();
+            _schematicHost.Show();
+            _schematicHost.BringToFront();
+            _stage.PerformLayout();
+            _schematicHost.PerformLayout();
+            try
             {
-                try { _schematic = _schematicFactory(); }
-                catch { _schematic = new Label { Text = "Không mở được macro.", TextAlign = ContentAlignment.MiddleCenter }; }
-                if (_schematic == null) return;
-                _schematic.Dock = DockStyle.Fill;
-                _stage.Controls.Add(_schematic);
+                if (_schematic == null)
+                {
+                    _schematic = _schematicFactory();
+                    if (_schematic == null) throw new InvalidOperationException("Schematic factory returned null.");
+                    _schematic.Dock = DockStyle.Fill;
+                    _schematicHost.Controls.Add(_schematic);
+                    EdzTheme.Paint(_schematic, BackColor.GetBrightness() < 0.5f);
+                }
+                _schematic.Visible = true;
                 _schematic.BringToFront();
+                _schematicHost.PerformLayout();
+                Report("selector.view: " + _schematic.ClientSize.Width + "x" + _schematic.ClientSize.Height);
+            }
+            catch (Exception ex)
+            {
+                Report("selector.error: " + ex.GetType().FullName + ": " + ex.Message);
+                if (_schematic != null)
+                {
+                    _schematicHost.Controls.Remove(_schematic);
+                    _schematic.Dispose();
+                }
+                _schematic = new Label { Dock = DockStyle.Fill, Text = "Không mở được macro. Xem Nhật ký.", TextAlign = ContentAlignment.MiddleCenter };
+                _schematicHost.Controls.Add(_schematic);
                 EdzTheme.Paint(_schematic, BackColor.GetBrightness() < 0.5f);
             }
-            _schematicSelected = true;
-            _main.Visible = false;
-            _empty.Visible = false;
-            _zoom.Enabled = false; // native schematic provides its own zoom controls
-            _schematic.Visible = true;
+            _zoom.Enabled = false;
             RefreshSelectionStyle();
         }
 
         private void CloseSchematic()
         {
             _schematicSelected = false;
+            _schematicHost.Hide();
+            _imageHost.Show();
             if (_schematic == null) return;
-            _stage.Controls.Remove(_schematic);
+            _schematicHost.Controls.Remove(_schematic);
             _schematic.Dispose();
             _schematic = null;
         }
 
         internal void RefreshSelectionStyle()
         {
+            _schematicButton.BackColor = BackColor;
+            _schematicButton.ForeColor = ForeColor;
+            _schematicButton.FlatAppearance.BorderColor = _schematicSelected ? Color.FromArgb(0, 102, 204) :
+                (BackColor.GetBrightness() < 0.5f ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217));
+            _schematicButton.FlatAppearance.BorderSize = _schematicSelected ? 2 : 1;
             foreach (Control c in _thumbs.Controls)
             {
                 var button = c as Button;
@@ -235,7 +270,9 @@ namespace Oumijia.EplanUi
         private void SelectImage(Image image)
         {
             _schematicSelected = false;
-            if (_schematic != null) _schematic.Visible = false;
+            _schematicHost.Hide();
+            _imageHost.Show();
+            _imageHost.BringToFront();
             _main.Image = image;
             _main.Visible = image != null;
             _empty.Visible = image == null;
@@ -291,6 +328,23 @@ namespace Oumijia.EplanUi
                 _images.Clear();
             }
             base.Dispose(disposing);
+        }
+
+        // Local diagnostics, bounded; no vendor assets or telemetry uploaded.
+        internal static void WriteSchematicTrace(Action<string> uiLog, string message)
+        {
+            try { if (uiLog != null) uiLog("[Sơ đồ] " + message); } catch { }
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Tool Oumijia", "logs");
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(dir, "schematic-preview.log");
+                if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024)
+                    File.WriteAllText(path, "");
+                File.AppendAllText(path, DateTime.Now.ToString("s") + " " + message.Replace("\r", " ").Replace("\n", " ") + Environment.NewLine);
+            }
+            catch (Exception) { }
         }
 
         internal static Control BuildTabs(EdzPreviewPanel preview, ListView properties)
