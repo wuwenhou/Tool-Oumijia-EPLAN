@@ -139,6 +139,25 @@ internal static class Program
             big[16] = 0x7f; big[17] = 0xff; big[18] = 0xff; big[19] = 0xff;
             File.WriteAllBytes(local, big);
             CheckEmpty(EdzPreviewImages.FromLocalFile(local, CancellationToken.None), "oversize raster header");
+            Assert(EdzPreviewImages.MacroRelativePath(@"$(MD_MACROS)\EUC\test.ema") == "EUC/test.ema", "macro variable path");
+            Assert(EdzPreviewImages.MacroRelativePath("../other.ema") == null, "macro traversal rejected");
+            Assert(EdzPreviewImages.MacroRelativePath(@"C:\test.ema") == null, "archive macro absolute path rejected");
+            Assert(EdzPreviewImages.MacroRelativePath("test.edz") == null, "unsupported macro extension rejected");
+            string macroArchive = Path.Combine(dir, "macro.edz");
+            string macroManifest = "<manifest><package type='part' key='A'><item type='partxml' name='part' locator='a.xml'/><item type='macro' locator='EUC/a.ema'/></package><package type='part' key='B'><item type='partxml' name='part' locator='b.xml'/><item type='macro' locator='OTHER/a.ema'/></package></manifest>";
+            using (var fs = File.Create(macroArchive))
+            using (var z = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                Add(z, "manifest.xml", Encoding.UTF8.GetBytes(macroManifest));
+                Add(z, "items/partxml/a.xml", Encoding.UTF8.GetBytes("<part/>"));
+                Add(z, "items/partxml/b.xml", Encoding.UTF8.GetBytes("<part/>"));
+                Add(z, "items/macro/EUC/a.ema", new byte[] { 1, 2, 3 });
+                Add(z, "items/macro/OTHER/a.ema", new byte[] { 4, 5, 6 });
+            }
+            var macroBytes = EdzPreviewImages.ReadSchematicMacro(macroArchive, "A", "items/partxml/a.xml", "$(MD_MACROS)/EUC/a.ema", CancellationToken.None);
+            Assert(macroBytes != null && macroBytes.Length == 3 && macroBytes[0] == 1, "exact part macro bytes");
+            Assert(EdzPreviewImages.ReadSchematicMacro(macroArchive, "A", "items/partxml/a.xml", "OTHER/a.ema", CancellationToken.None) == null, "unrelated part macro rejected");
+            Assert(EdzPreviewImages.ReadSchematicMacro(macroArchive, "A", "items/partxml/a.xml", "a.ema", CancellationToken.None) == null, "ambiguous basename not guessed");
             CheckTabs();
             Console.WriteLine("PASS all synthetic preview and tab tests; no EPLAN API used.");
             return 0;

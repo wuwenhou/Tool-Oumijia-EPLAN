@@ -28,6 +28,11 @@ namespace Oumijia.EplanUi
         private CancellationTokenSource _activeCancel;
         private Task<List<Image>> _active;
         private bool _closed;
+        private Func<Control> _schematicFactory;
+        private Control _schematic;
+        private Button _schematicButton;
+        private bool _schematicSelected;
+        private readonly Panel _stage;
         private readonly Button _zoom = new Button { Text = "⤢", Width = 32, Height = 28, Dock = DockStyle.Right, Enabled = false };
 
         public EdzPreviewPanel()
@@ -37,6 +42,7 @@ namespace Oumijia.EplanUi
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
             var stage = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4) };
+            _stage = stage;
             var toolbar = new Panel { Dock = DockStyle.Top, Height = 28 };
             toolbar.Controls.Add(_zoom);
             stage.Controls.Add(_main);
@@ -55,6 +61,8 @@ namespace Oumijia.EplanUi
         {
             _pending = null;
             if (_activeCancel != null) _activeCancel.Cancel();
+            _schematicFactory = null;
+            CloseSchematic();
             ReplaceImages(null);
             _empty.Text = message;
         }
@@ -137,30 +145,95 @@ namespace Oumijia.EplanUi
                 thumbnail.Click += (s, e) => SelectImage(image);
                 _thumbs.Controls.Add(thumbnail);
             }
-            _empty.Visible = _images.Count == 0;
-            _main.Visible = _images.Count > 0;
-            _zoom.Enabled = _images.Count > 0;
-            if (_images.Count > 0) SelectImage(_images[0]);
+            AddSchematicButton();
+            _empty.Visible = !_schematicSelected && _images.Count == 0;
+            _main.Visible = !_schematicSelected && _images.Count > 0;
+            _zoom.Enabled = !_schematicSelected && _images.Count > 0;
+            if (_schematicSelected) RefreshSelectionStyle();
+            else if (_images.Count > 0) SelectImage(_images[0]);
+        }
+
+        // Explicit selection only: do not open/render a macro during tree scrolling.
+        internal void SetSchematic(Func<Control> factory)
+        {
+            _schematicFactory = factory;
+            if (_schematicButton != null && !_schematicButton.IsDisposed)
+            {
+                _thumbs.Controls.Remove(_schematicButton);
+                _schematicButton.Dispose();
+            }
+            AddSchematicButton();
+        }
+
+        private void AddSchematicButton()
+        {
+            _schematicButton = null;
+            if (_schematicFactory == null) return;
+            _schematicButton = new Button
+            {
+                Text = "Sơ đồ điện", Width = 92, Height = 72,
+                FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
+                BackColor = BackColor, ForeColor = ForeColor,
+                Margin = new Padding(2, 2, 2, 6),
+                AccessibleName = "Xem sơ đồ điện từ macro EPLAN"
+            };
+            _schematicButton.Click += (s, e) => SelectSchematic();
+            _thumbs.Controls.Add(_schematicButton);
+        }
+
+        private void SelectSchematic()
+        {
+            if (_schematicFactory == null || _closed) return;
+            if (_schematic == null)
+            {
+                try { _schematic = _schematicFactory(); }
+                catch { _schematic = new Label { Text = "Không mở được macro.", TextAlign = ContentAlignment.MiddleCenter }; }
+                if (_schematic == null) return;
+                _schematic.Dock = DockStyle.Fill;
+                _stage.Controls.Add(_schematic);
+                _schematic.SendToBack();
+            }
+            _schematicSelected = true;
+            _main.Visible = false;
+            _empty.Visible = false;
+            _zoom.Enabled = false; // native schematic provides its own zoom controls
+            _schematic.Visible = true;
+            RefreshSelectionStyle();
+        }
+
+        private void CloseSchematic()
+        {
+            _schematicSelected = false;
+            if (_schematic == null) return;
+            _stage.Controls.Remove(_schematic);
+            _schematic.Dispose();
+            _schematic = null;
         }
 
         internal void RefreshSelectionStyle()
         {
-            if (_main.Image != null) SelectImage(_main.Image);
+            foreach (Control c in _thumbs.Controls)
+            {
+                var button = c as Button;
+                if (button == null) continue;
+                bool selected = _schematicSelected ? ReferenceEquals(button, _schematicButton) :
+                    button.BackgroundImage != null && ReferenceEquals(button.BackgroundImage, _main.Image);
+                button.FlatAppearance.BorderColor = selected ? Color.FromArgb(0, 102, 204) : SystemColors.ControlDark;
+                button.FlatAppearance.BorderSize = selected ? 2 : 1;
+                button.BackColor = BackColor;
+                button.ForeColor = ForeColor;
+            }
         }
 
         private void SelectImage(Image image)
         {
+            _schematicSelected = false;
+            if (_schematic != null) _schematic.Visible = false;
             _main.Image = image;
-            foreach (Control c in _thumbs.Controls)
-            {
-                var thumb = c as Button;
-                if (thumb != null)
-                {
-                    bool selected = ReferenceEquals(thumb.BackgroundImage, image);
-                    thumb.FlatAppearance.BorderColor = selected ? Color.FromArgb(0, 102, 204) : SystemColors.ControlDark;
-                    thumb.FlatAppearance.BorderSize = selected ? 2 : 1;
-                }
-            }
+            _main.Visible = image != null;
+            _empty.Visible = image == null;
+            _zoom.Enabled = image != null;
+            RefreshSelectionStyle();
         }
 
         private void ShowFullImage()
@@ -182,6 +255,8 @@ namespace Oumijia.EplanUi
             if (disposing && !_closed)
             {
                 _closed = true;
+                _schematicFactory = null;
+                CloseSchematic();
                 _poll.Stop();
                 _poll.Dispose();
                 _pending = null;

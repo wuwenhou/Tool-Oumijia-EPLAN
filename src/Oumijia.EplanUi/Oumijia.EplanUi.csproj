@@ -10,8 +10,8 @@
     <RootNamespace>Oumijia.EplanUi</RootNamespace>
     <AssemblyName>Oumijia.EplanUi</AssemblyName>
     <Version>0.8.0</Version>
-    <AssemblyVersion>0.8.0.3</AssemblyVersion>
-    <FileVersion>0.8.0.3</FileVersion>
+    <AssemblyVersion>0.8.0.4</AssemblyVersion>
+    <FileVersion>0.8.0.4</FileVersion>
     <Authors>wuwenhou</Authors>
     <Company>Tool Oumijia</Company>
     <Product>Tool Oumijia (EPLAN)</Product>
@@ -42,6 +42,14 @@
     </Reference>
     <Reference Include="Eplan.EplApi.Guiu">
       <HintPath>$(EplanApiDir)\Eplan.EplApi.Guiu.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Eplan.EplApi.HEServicesu">
+      <HintPath>$(EplanApiDir)\Eplan.EplApi.HEServicesu.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Eplan.EplApi.DataModelu">
+      <HintPath>$(EplanApiDir)\Eplan.EplApi.DataModelu.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="Eplan.EplApi.MasterDatau">

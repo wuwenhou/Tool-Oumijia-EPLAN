@@ -104,6 +104,76 @@ namespace Oumijia.EplanUi
             return result;
         }
 
+        // Resolve only a schematic macro explicitly linked by the selected part.
+        // Never use a macro from another package or fall back by basename.
+        internal static byte[] ReadSchematicMacro(string path, string packageKey, string sourceXmlEntry,
+            string macroReference, CancellationToken token)
+        {
+            const int maxBytes = 16 * 1024 * 1024;
+            string relative = MacroRelativePath(macroReference);
+            if (relative == null || String.IsNullOrWhiteSpace(packageKey) ||
+                String.IsNullOrWhiteSpace(sourceXmlEntry)) return null;
+            try
+            {
+                if (token.IsCancellationRequested || new FileInfo(path).Length > MaxArchiveBytes) return null;
+                using (var archive = EdzArchive.Open(path))
+                {
+                    var entries = archive.GetEntries().Where(e => !e.IsDirectory).ToList();
+                    var manifests = entries.Where(e => Normalize(e.Key) == "manifest.xml").ToList();
+                    if (manifests.Count != 1) return null;
+                    byte[] xml;
+                    using (var stream = archive.OpenEntryStream(manifests[0].Key))
+                        xml = ReadBounded(stream, 1024 * 1024, token);
+                    if (xml == null) return null;
+                    XDocument doc;
+                    using (var ms = new MemoryStream(xml))
+                    using (var reader = XmlReader.Create(ms, new XmlReaderSettings {
+                        DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+                        MaxCharactersInDocument = 1024 * 1024 }))
+                        doc = XDocument.Load(reader);
+                    var packages = doc.Descendants("package").Where(p =>
+                        String.Equals((string)p.Attribute("type"), "part", StringComparison.OrdinalIgnoreCase) &&
+                        String.Equals((string)p.Attribute("key"), packageKey, StringComparison.OrdinalIgnoreCase) &&
+                        p.Descendants("item").Any(i => String.Equals((string)i.Attribute("type"), "partxml", StringComparison.OrdinalIgnoreCase) &&
+                            String.Equals((string)i.Attribute("name"), "part", StringComparison.OrdinalIgnoreCase) &&
+                            Normalize("items/partxml/" + (string)i.Attribute("locator")) == Normalize(sourceXmlEntry))).ToList();
+                    if (packages.Count != 1) return null;
+                    var matchingItems = packages[0].Descendants("item").Where(i =>
+                        String.Equals((string)i.Attribute("type"), "macro", StringComparison.OrdinalIgnoreCase) &&
+                        String.Equals(MacroRelativePath((string)i.Attribute("locator")), relative, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (matchingItems.Count != 1) return null;
+                    string locator = MacroRelativePath((string)matchingItems[0].Attribute("locator"));
+                    var candidates = entries.Where(e => Normalize(e.Key) == Normalize("items/macro/" + locator)).ToList();
+                    if (candidates.Count != 1 || candidates[0].Size > maxBytes) return null;
+                    using (var stream = archive.OpenEntryStream(candidates[0].Key))
+                        return ReadBounded(stream, maxBytes, token);
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        internal static string MacroRelativePath(string value)
+        {
+            if (String.IsNullOrWhiteSpace(value)) return null;
+            string s = value.Trim().Replace('\\', '/');
+            const string prefix = "$(MD_MACROS)/";
+            if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) s = s.Substring(prefix.Length);
+            if (s.StartsWith("/") || s.Contains(":") || s.Contains("$") ||
+                s.Split('/').Any(x => x == "." || x == ".." || x.Length == 0 ||
+                    x.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) return null;
+            return IsSchematicMacro(s) ? s : null;
+        }
+
+        internal static bool IsSchematicMacro(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path)) return false;
+            try {
+                string ext = Path.GetExtension(path);
+                return String.Equals(ext, ".ema", StringComparison.OrdinalIgnoreCase) ||
+                       String.Equals(ext, ".ems", StringComparison.OrdinalIgnoreCase);
+            } catch (ArgumentException) { return false; }
+        }
+
         private static string Normalize(string value)
         {
             return (value ?? "").Replace('\\', '/').TrimStart('/').ToLowerInvariant();

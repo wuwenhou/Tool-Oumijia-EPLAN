@@ -9,8 +9,8 @@
     <RootNamespace>Oumijia.EdzReader</RootNamespace>
     <AssemblyName>Oumijia.EdzReader</AssemblyName>
     <Version>0.8.0</Version>
-    <AssemblyVersion>0.8.0.3</AssemblyVersion>
-    <FileVersion>0.8.0.3</FileVersion>
+    <AssemblyVersion>0.8.0.4</AssemblyVersion>
+    <FileVersion>0.8.0.4</FileVersion>
     <Authors>wuwenhou</Authors>
     <Company>Tool Oumijia</Company>
     <Product>Tool Oumijia (EPLAN)</Product>

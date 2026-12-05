@@ -1021,6 +1021,14 @@ namespace Oumijia.EplanUi
                     }
                     catch (Exception) { /* optional preview cannot affect export */ }
 
+                    try
+                    {
+                        string macro = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_GROUPSYMBOLMACRO);
+                        if (EdzPreviewImages.IsSchematicMacro(macro))
+                            _preview.SetSchematic(() => EdzSchematicView.FromLocalReference(macro));
+                    }
+                    catch (Exception) { /* optional preview */ }
+
                     AddDetail("Mã hàng (Part number)", entry.Number);
                     AddDetail("Số bản (Type number)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_TYPENR));
                     AddDetail("Số đặt hàng (Order number)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_ORDERNR));
