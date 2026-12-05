@@ -4,8 +4,11 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Eplan.EplApi.HEServices;
-using Eplan.EplApi.DataModel.MasterData;
+// Import only the required EPLAN types. Avoid collisions with WinForms.Label,
+// and other UI types exposed in the EPLAN namespaces.
+using DrawingService = Eplan.EplApi.HEServices.DrawingService;
+using SelectionSet = Eplan.EplApi.HEServices.SelectionSet;
+using WindowMacro = Eplan.EplApi.DataModel.MasterData.WindowMacro;
 
 namespace Oumijia.EplanUi
 {
@@ -15,7 +18,7 @@ namespace Oumijia.EplanUi
     {
         private const int MaxMacroBytes = 16 * 1024 * 1024;
         private readonly Panel _canvas = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
-        private readonly Label _message = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
+        private readonly System.Windows.Forms.Label _message = new System.Windows.Forms.Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter };
         private readonly FlowLayoutPanel _tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, WrapContents = false };
         private readonly ComboBox _representation = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 112 };
         private readonly NumericUpDown _variant = new NumericUpDown { Minimum = 1, Maximum = 16, Width = 45 };
