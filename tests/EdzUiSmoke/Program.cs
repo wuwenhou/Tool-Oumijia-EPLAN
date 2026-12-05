@@ -79,9 +79,9 @@ internal static class Program
             var header = FindControl<EdzPropertyHeader>(tabs);
             Assert(header != null, "custom property header present");
             header.ApplyPalette(true);
-            Assert(header.BackColor.ToArgb() == Color.FromArgb(48, 52, 58).ToArgb(), "dark property header");
+            Assert(header.BackColor.ToArgb() == Color.FromArgb(44, 45, 48).ToArgb(), "dark property header");
             header.ApplyPalette(false);
-            Assert(header.BackColor.ToArgb() == Color.FromArgb(230, 238, 248).ToArgb(), "light property header");
+            Assert(header.BackColor.ToArgb() == Color.FromArgb(242, 243, 244).ToArgb(), "light property header");
             var button = FindControl<EdzTabButton>(tabs);
             Assert(button != null, "keyboard-aware tab button");
             var method = typeof(EdzTabButton).GetMethod("ProcessDialogKey",
@@ -91,11 +91,11 @@ internal static class Program
             Assert((bool)method.Invoke(button, new object[] { Keys.End }) && tabs.SelectedPage == 1, "End dialog key consumed");
             Assert((bool)method.Invoke(button, new object[] { Keys.Home }) && tabs.SelectedPage == 0, "Home dialog key consumed");
             tabs.ApplyPalette(true);
-            Assert(tabs.BackColor.ToArgb() == Color.FromArgb(39, 42, 46).ToArgb(), "dark tab surface");
+            Assert(tabs.BackColor.ToArgb() == Color.FromArgb(38, 39, 41).ToArgb(), "dark tab surface");
             tabs.SelectPage(1);
             Assert(tabs.SelectedPage == 1 && props.Items.Count == 1, "properties page preserves data");
             tabs.ApplyPalette(false);
-            Assert(tabs.SelectedPage == 1 && tabs.BackColor.ToArgb() == Color.FromArgb(241, 245, 250).ToArgb(), "light switch preserves selected tab");
+            Assert(tabs.SelectedPage == 1 && tabs.BackColor.ToArgb() == Color.FromArgb(247, 247, 248).ToArgb(), "light switch preserves selected tab");
             tabs.ApplyPalette(true);
             tabs.SelectPage(0);
             Assert(tabs.SelectedPage == 0 && props.Items[0].Text == "Preserve this property", "tab round trip preserves data");

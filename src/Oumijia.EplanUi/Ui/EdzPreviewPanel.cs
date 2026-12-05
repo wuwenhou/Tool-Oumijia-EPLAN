@@ -224,7 +224,8 @@ namespace Oumijia.EplanUi
                 if (button == null) continue;
                 bool selected = _schematicSelected ? ReferenceEquals(button, _schematicButton) :
                     button.BackgroundImage != null && ReferenceEquals(button.BackgroundImage, _main.Image);
-                button.FlatAppearance.BorderColor = selected ? Color.FromArgb(0, 102, 204) : SystemColors.ControlDark;
+                button.FlatAppearance.BorderColor = selected ? Color.FromArgb(0, 102, 204) :
+                    (BackColor.GetBrightness() < 0.5f ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217));
                 button.FlatAppearance.BorderSize = selected ? 2 : 1;
                 button.BackColor = BackColor;
                 button.ForeColor = ForeColor;
@@ -303,7 +304,7 @@ namespace Oumijia.EplanUi
     // The original gallery and property ListView stay alive across page changes.
     internal sealed class EdzDetailTabs : UserControl
     {
-        private readonly Panel _header = new Panel { Dock = DockStyle.Top, Height = 35 };
+        private readonly Panel _header = new Panel { Dock = DockStyle.Top, Height = 32 };
         private readonly Panel _line = new Panel { Dock = DockStyle.Top, Height = 1 };
         private readonly Panel _body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4) };
         private readonly Panel _detailPage = new Panel { Dock = DockStyle.Fill };
@@ -382,9 +383,9 @@ namespace Oumijia.EplanUi
         internal void ApplyPalette(bool dark)
         {
             _dark = dark;
-            Color strip = dark ? Color.FromArgb(39, 42, 46) : Color.FromArgb(241, 245, 250);
-            Color text = dark ? Color.FromArgb(232, 235, 239) : Color.FromArgb(27, 34, 44);
-            Color edge = dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213);
+            Color strip = dark ? Color.FromArgb(38, 39, 41) : Color.FromArgb(247, 247, 248);
+            Color text = dark ? Color.FromArgb(234, 235, 237) : Color.FromArgb(35, 37, 40);
+            Color edge = dark ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217);
             BackColor = _header.BackColor = _body.BackColor = _detailPage.BackColor = _propertiesPage.BackColor = strip;
             ForeColor = _header.ForeColor = text;
             _line.BackColor = edge;
@@ -398,14 +399,12 @@ namespace Oumijia.EplanUi
             Color accent = Color.FromArgb(0, 102, 204);
             button.UseVisualStyleBackColor = false;
             button.FlatStyle = FlatStyle.Flat;
-            button.BackColor = selected ? accent : strip;
-            button.ForeColor = selected ? Color.White : text;
-            button.FlatAppearance.BorderSize = 1;
+            button.BackColor = selected ? (dark ? Color.FromArgb(47, 49, 52) : Color.White) : strip;
+            button.ForeColor = selected ? (dark ? Color.FromArgb(142, 191, 245) : accent) : text;
+            button.FlatAppearance.BorderSize = selected ? 1 : 0;
             button.FlatAppearance.BorderColor = selected ? accent : edge;
-            button.FlatAppearance.MouseOverBackColor = selected ? accent :
-                (dark ? Color.FromArgb(59, 65, 73) : Color.FromArgb(218, 232, 248));
-            button.FlatAppearance.MouseDownBackColor = selected ? Color.FromArgb(0, 80, 170) :
-                (dark ? Color.FromArgb(65, 74, 87) : Color.FromArgb(199, 219, 242));
+            button.FlatAppearance.MouseOverBackColor = dark ? Color.FromArgb(57, 59, 62) : Color.FromArgb(232, 233, 235);
+            button.FlatAppearance.MouseDownBackColor = dark ? Color.FromArgb(64, 66, 69) : Color.FromArgb(222, 224, 227);
         }
     }
     // Button treats arrows as dialog navigation by default. Intercept the

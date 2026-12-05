@@ -12,22 +12,22 @@ namespace Oumijia.EplanUi
     /// </summary>
     internal static class EdzDialogStyle
     {
-        public static readonly Color HeaderColor = Color.FromArgb(23, 56, 88);
+        public static readonly Color HeaderColor = Color.FromArgb(48, 51, 55);
         public static readonly Color HintColor = Color.DimGray;
 
         public static readonly Font UiFont = new Font("Segoe UI", 9F);
-        public static readonly Font HeaderFont = new Font("Segoe UI", 10F, FontStyle.Bold);
+        public static readonly Font HeaderFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
         public static readonly Font CaptionFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
-        public static readonly Font StatusFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        public static readonly Font StatusFont = new Font("Segoe UI", 9F, FontStyle.Regular);
         public static readonly Font PrimaryButtonFont = new Font("Segoe UI", 9F, FontStyle.Bold);
         public static readonly Font LogFont = new Font("Consolas", 8.5F);
 
-        public const int HeaderHeight = 24;
+        public const int HeaderHeight = 22;
         public const int ToolbarHeight = 34;
         public const int HintHeight = 20;
         public const int ToolbarButtonHeight = 28;
-        public const int ActionRowHeight = 44;
-        public const int PrimaryButtonHeight = 34;
+        public const int ActionRowHeight = 40;
+        public const int PrimaryButtonHeight = 30;
         public const int LabelMaxLength = 140;
 
         public static void ApplyForm(Form form, string title)
@@ -120,12 +120,13 @@ namespace Oumijia.EplanUi
             log.ScrollBars = ScrollBars.Both;
             log.WordWrap = false;
             log.Font = LogFont;
+            log.BorderStyle = BorderStyle.FixedSingle;
         }
 
         public static Control WrapLog(TextBox log)
         {
-            var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 2, 8, 8) };
-            var caption = new Label { Text = "Nhật ký (Kết quả)" };
+            var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 0, 8, 6) };
+            var caption = new Label { Text = "Nhật ký" };
             ApplyCaption(caption);
             panel.Controls.Add(log);
             panel.Controls.Add(caption);
@@ -252,8 +253,8 @@ namespace Oumijia.EplanUi
         internal void ApplyPalette(bool dark)
         {
             _dark = dark;
-            BackColor = dark ? Color.FromArgb(48, 52, 58) : Color.FromArgb(230, 238, 248);
-            ForeColor = dark ? Color.FromArgb(232, 235, 239) : Color.FromArgb(23, 56, 88);
+            BackColor = dark ? Color.FromArgb(44, 45, 48) : Color.FromArgb(242, 243, 244);
+            ForeColor = dark ? Color.FromArgb(234, 235, 237) : Color.FromArgb(48, 51, 55);
             Invalidate();
         }
 
@@ -276,7 +277,7 @@ namespace Oumijia.EplanUi
             try
             {
                 e.Graphics.SetClip(new Rectangle(0, 0, Math.Min(Width, usable), Height));
-                using (var pen = new Pen(_dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213)))
+                using (var pen = new Pen(_dark ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217)))
                 {
                     foreach (ColumnHeader col in _list.Columns)
                     {
@@ -356,7 +357,7 @@ namespace Oumijia.EplanUi
             if (Enabled) { base.OnPaint(e); return; }
             bool dark = BackColor.GetBrightness() < 0.5f;
             Color foreground = dark ? Color.FromArgb(170, 177, 186) : Color.FromArgb(99, 109, 121);
-            Color border = dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213);
+            Color border = dark ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217);
             e.Graphics.Clear(BackColor);
             using (var pen = new Pen(border))
                 e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, Width - 1), Math.Max(0, Height - 1));

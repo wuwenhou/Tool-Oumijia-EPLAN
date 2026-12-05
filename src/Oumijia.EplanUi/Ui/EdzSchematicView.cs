@@ -19,10 +19,10 @@ namespace Oumijia.EplanUi
         private readonly FlowLayoutPanel _tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, WrapContents = false };
         private readonly ComboBox _representation = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 112 };
         private readonly NumericUpDown _variant = new NumericUpDown { Minimum = 1, Maximum = 16, Width = 45 };
-        private readonly Button _load = new Button { Text = "Xem", Width = 52 };
-        private readonly Button _fit = new Button { Text = "Vừa", Width = 48, Enabled = false };
-        private readonly Button _plus = new Button { Text = "+", Width = 30, Enabled = false };
-        private readonly Button _minus = new Button { Text = "−", Width = 30, Enabled = false };
+        private readonly Button _load = new EdzActionButton { Text = "Xem", Width = 52 };
+        private readonly Button _fit = new EdzActionButton { Text = "Vừa", Width = 48, Enabled = false };
+        private readonly Button _plus = new EdzActionButton { Text = "+", Width = 30, Enabled = false };
+        private readonly Button _minus = new EdzActionButton { Text = "−", Width = 30, Enabled = false };
         private readonly CancellationTokenSource _cancel = new CancellationTokenSource();
         private DrawingService _drawing;
         private string _path;
@@ -195,7 +195,7 @@ namespace Oumijia.EplanUi
             // remain legible regardless of the surrounding application's theme.
             _canvas.BackColor = Color.White;
             _message.BackColor = Color.White;
-            _message.ForeColor = Color.FromArgb(27, 34, 44);
+            _message.ForeColor = Color.FromArgb(35, 37, 40);
             _canvas.Invalidate();
         }
 

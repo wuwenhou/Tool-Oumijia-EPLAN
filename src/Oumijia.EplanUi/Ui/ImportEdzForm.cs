@@ -47,7 +47,7 @@ namespace Oumijia.EplanUi
 
         private void BuildUi()
         {
-            Panel topPanel = new Panel { Dock = DockStyle.Top, Height = 104, Padding = new Padding(8, 6, 8, 0) };
+            Panel topPanel = new Panel { Dock = DockStyle.Top, Height = 100, Padding = new Padding(8, 4, 8, 0) };
             Label label = new Label
             {
                 Text = "Các gói EDZ cần nhập"
@@ -113,7 +113,7 @@ namespace Oumijia.EplanUi
             _tree.AfterCheck += OnTreeAfterCheck;
             _tree.AfterSelect += delegate (object sender, TreeViewEventArgs args) { ShowDetails(args.Node); };
 
-            Panel listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 8, 4, 8) };
+            Panel listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 4, 4, 4) };
             Label listCaption = new Label
             {
                 Text = "Gói EDZ → part (tick part cần nhập)"
@@ -122,7 +122,7 @@ namespace Oumijia.EplanUi
             listPanel.Controls.Add(_tree);
             listPanel.Controls.Add(listCaption);
 
-            Panel detailPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 8, 10, 8) };
+            Panel detailPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4, 4, 8, 4) };
             _detailsHeader.Dock = DockStyle.Top;
             _detailsHeader.Height = 24;
             _detailsHeader.Padding = new Padding(4, 3, 0, 0);
@@ -143,7 +143,7 @@ namespace Oumijia.EplanUi
             _split.Panel2.Resize += delegate { EdzDialogStyle.AdjustDetailsColumns(_details); };
             _split.SplitterMoved += delegate { EdzDialogStyle.AdjustDetailsColumns(_details); };
 
-            Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 190 };
+            Panel bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 148 };
 
             Panel actionPanel = new Panel { Dock = DockStyle.Top, Height = EdzDialogStyle.ActionRowHeight };
             TableLayoutPanel actionLayout = new TableLayoutPanel
@@ -160,7 +160,7 @@ namespace Oumijia.EplanUi
             _status.Dock = DockStyle.Fill;
             EdzDialogStyle.ApplyStatus(_status);
 
-            _startButton.Text = "NHẬP VÀO PARTS DATABASE ▸";
+            _startButton.Text = "Nhập vào Parts Database";
             _startButton.Size = new Size(260, EdzDialogStyle.PrimaryButtonHeight);
             EdzDialogStyle.ApplyPrimaryButton(_startButton);
             _startButton.Enabled = false;

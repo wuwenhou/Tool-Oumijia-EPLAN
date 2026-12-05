@@ -11,8 +11,8 @@ namespace Oumijia.EplanUi
         private static readonly string PreferencePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Tool Oumijia", "ui-theme.txt");
-        private static readonly Color DarkHeading = Color.FromArgb(190, 218, 248);
-        private static readonly Color DarkHint = Color.FromArgb(185, 192, 202);
+        private static readonly Color DarkHeading = Color.FromArgb(234, 235, 237);
+        private static readonly Color DarkHint = Color.FromArgb(174, 177, 182);
         private static readonly Color Accent = Color.FromArgb(0, 102, 204);
 
         private static bool ReadDark()
@@ -66,12 +66,15 @@ namespace Oumijia.EplanUi
                 try
                 {
                     Paint(form, value);
-                    PaintAccent(value ? dark : light);
+                    PaintThemeChoice(light, !value, value);
+                    PaintThemeChoice(dark, value, value);
                     PaintPrimary(primary);
                     if (refreshTree != null) refreshTree();
                     form.Invalidate(true);
                 }
                 finally { form.ResumeLayout(true); }
+                form.Invalidate(true);
+                form.Update();
             };
             light.Click += (s, e) => { apply(false); Save(false); };
             dark.Click += (s, e) => { apply(true); Save(true); };
@@ -79,6 +82,19 @@ namespace Oumijia.EplanUi
             primary.EnabledChanged += (s, e) => PaintPrimary(primary);
             apply(ReadDark());
             form.Activated += (s, e) => apply(ReadDark());
+        }
+
+        private static void PaintThemeChoice(Button button, bool selected, bool dark)
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.UseVisualStyleBackColor = false;
+            button.BackColor = dark ? Color.FromArgb(47, 49, 52) : Color.FromArgb(242, 243, 244);
+            button.ForeColor = selected ? (dark ? Color.FromArgb(142, 191, 245) : Accent) :
+                (dark ? Color.FromArgb(234, 235, 237) : Color.FromArgb(35, 37, 40));
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.BorderColor = selected ? Accent :
+                (dark ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217));
+            button.AccessibleDescription = selected ? "Đang chọn" : "Chưa chọn";
         }
 
         private static void PaintPrimary(Button button)
@@ -99,14 +115,16 @@ namespace Oumijia.EplanUi
             button.BackColor = Accent;
             button.ForeColor = Color.White;
             button.FlatAppearance.BorderColor = Accent;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 90, 184);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(0, 80, 170);
         }
 
         internal static void Paint(Control control, bool dark)
         {
-            Color background = dark ? Color.FromArgb(39, 42, 46) : Color.FromArgb(241, 245, 250);
-            Color surface = dark ? Color.FromArgb(30, 33, 37) : Color.White;
-            Color text = dark ? Color.FromArgb(232, 235, 239) : Color.FromArgb(27, 34, 44);
-            Color border = dark ? Color.FromArgb(83, 90, 100) : Color.FromArgb(176, 193, 213);
+            Color background = dark ? Color.FromArgb(38, 39, 41) : Color.FromArgb(247, 247, 248);
+            Color surface = dark ? Color.FromArgb(29, 30, 32) : Color.White;
+            Color text = dark ? Color.FromArgb(234, 235, 237) : Color.FromArgb(35, 37, 40);
+            Color border = dark ? Color.FromArgb(75, 77, 80) : Color.FromArgb(212, 214, 217);
             var label = control as Label;
             bool heading = label != null && (label.ForeColor == EdzDialogStyle.HeaderColor || label.ForeColor == DarkHeading);
             bool hint = label != null && (label.ForeColor == EdzDialogStyle.HintColor || label.ForeColor == DarkHint);
@@ -114,7 +132,8 @@ namespace Oumijia.EplanUi
             control.ForeColor = heading ? (dark ? DarkHeading : EdzDialogStyle.HeaderColor)
                 : hint ? (dark ? DarkHint : EdzDialogStyle.HintColor) : text;
 
-            if (control is TreeView || control is ListView || control is TextBoxBase || control is ListBox)
+            if (control is TreeView || control is ListView || control is TextBoxBase || control is ListBox ||
+                control is ComboBox || control is NumericUpDown)
                 control.BackColor = surface;
             if (control is PictureBox) control.BackColor = Color.White;
             // Native row rendering respects ListView BackColor/ForeColor.
@@ -126,8 +145,10 @@ namespace Oumijia.EplanUi
             {
                 button.UseVisualStyleBackColor = false;
                 button.FlatStyle = FlatStyle.Flat;
-                button.BackColor = dark ? Color.FromArgb(51, 56, 63) : Color.FromArgb(230, 238, 248);
+                button.BackColor = dark ? Color.FromArgb(47, 49, 52) : Color.FromArgb(242, 243, 244);
                 button.FlatAppearance.BorderColor = border;
+                button.FlatAppearance.MouseOverBackColor = dark ? Color.FromArgb(57, 59, 62) : Color.FromArgb(232, 233, 235);
+                button.FlatAppearance.MouseDownBackColor = dark ? Color.FromArgb(64, 66, 69) : Color.FromArgb(222, 224, 227);
             }
             var tree = control as TreeView;
             if (tree != null)

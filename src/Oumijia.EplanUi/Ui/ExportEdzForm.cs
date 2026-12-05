@@ -100,7 +100,7 @@ namespace Oumijia.EplanUi
         private void BuildUi()
         {
             // ----- hàng trên
-            var topPanel = new Panel { Dock = DockStyle.Top, Height = 104, Padding = new Padding(8, 6, 8, 0) };
+            var topPanel = new Panel { Dock = DockStyle.Top, Height = 100, Padding = new Padding(8, 4, 8, 0) };
 
             _dbLabel.Text = "Parts Database: …";
             EdzDialogStyle.ApplyHeader(_dbLabel);
@@ -159,13 +159,13 @@ namespace Oumijia.EplanUi
             EdzDialogStyle.ApplyDetails(_details);
             _details.DoubleClick += OnDetailsDoubleClick;
 
-            var listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 8, 4, 8) };
+            var listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 4, 4, 4) };
             var listCaption = new Label { Text = "Parts Database → bản ghi (tick để xuất)" };
             EdzDialogStyle.ApplyCaption(listCaption);
             listPanel.Controls.Add(_tree);
             listPanel.Controls.Add(listCaption);
 
-            var detailPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 8, 10, 8) };
+            var detailPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4, 4, 8, 4) };
             detailPanel.Controls.Add(EdzPreviewPanel.BuildTabs(_preview, _details));
             detailPanel.Controls.Add(_detailsHeader);
 
@@ -201,9 +201,9 @@ namespace Oumijia.EplanUi
             _countLabel.AutoSize = true;
             EdzDialogStyle.ApplyStatus(_countLabel);
             _countLabel.Anchor = AnchorStyles.Left;
-            _countLabel.Margin = new Padding(4, 10, 0, 0);
+            _countLabel.Margin = new Padding(4, 0, 0, 0);
 
-            _exportButton.Text = "XUẤT RA EDZ ▸";
+            _exportButton.Text = "Xuất EDZ";
             _exportButton.Size = new Size(200, EdzDialogStyle.PrimaryButtonHeight);
             EdzDialogStyle.ApplyPrimaryButton(_exportButton);
             _exportButton.Enabled = false;
@@ -366,7 +366,7 @@ namespace Oumijia.EplanUi
             // Dock=Top: control thêm SAU nằm TRÊN → thêm ngược thứ tự hiển thị.
             var packagingCaption = new Label
             {
-                Text = "2. Phương thức đóng gói và thư mục đích",
+                Text = "2. Đóng gói và thư mục đích",
                 Dock = DockStyle.Top, Height = 22, Font = EdzDialogStyle.CaptionFont,
                 ForeColor = EdzDialogStyle.HeaderColor, Padding = new Padding(6, 2, 0, 0)
             };
@@ -1243,7 +1243,7 @@ namespace Oumijia.EplanUi
             _outputGroup.Height = records ? 258 : 180;
             if (_bottomPanel != null)
             {
-                _bottomPanel.Height = records ? 410 : 332;
+                _bottomPanel.Height = records ? 350 : 272;
             }
 
             _btnSelectAll.Enabled = !records;
