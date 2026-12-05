@@ -101,7 +101,7 @@ namespace Oumijia.EplanUi
             button.FlatAppearance.BorderColor = Accent;
         }
 
-        private static void Paint(Control control, bool dark)
+        internal static void Paint(Control control, bool dark)
         {
             Color background = dark ? Color.FromArgb(39, 42, 46) : Color.FromArgb(241, 245, 250);
             Color surface = dark ? Color.FromArgb(30, 33, 37) : Color.White;
@@ -137,6 +137,8 @@ namespace Oumijia.EplanUi
             if (header != null) header.ApplyPalette(dark);
             var tabs = control as EdzDetailTabs;
             if (tabs != null) tabs.ApplyPalette(dark);
+            var nativePreview = control as IEdzPreviewTheme;
+            if (nativePreview != null) nativePreview.ApplyPreviewTheme(dark);
             var preview = control as EdzPreviewPanel;
             if (preview != null) preview.RefreshSelectionStyle();
         }

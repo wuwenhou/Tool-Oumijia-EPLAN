@@ -11,7 +11,7 @@ namespace Oumijia.EplanUi
 {
     // All native EPLAN calls occur on the owning WinForms UI thread.
     // A display list is read-only; no project insertion, save or import.
-    internal sealed class EdzSchematicView : UserControl
+    internal sealed class EdzSchematicView : UserControl, IEdzPreviewTheme
     {
         private const int MaxMacroBytes = 16 * 1024 * 1024;
         private readonly Panel _canvas = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
@@ -186,6 +186,16 @@ namespace Oumijia.EplanUi
             _message.Text = message;
             _message.Visible = true;
             _message.BringToFront();
+            _canvas.Invalidate();
+        }
+
+        public void ApplyPreviewTheme(bool dark)
+        {
+            // Keep schematic canvas white so EPLAN's native wire/symbol colors
+            // remain legible regardless of the surrounding application's theme.
+            _canvas.BackColor = Color.White;
+            _message.BackColor = Color.White;
+            _message.ForeColor = Color.FromArgb(27, 34, 44);
             _canvas.Invalidate();
         }
 

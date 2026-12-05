@@ -9,6 +9,11 @@ namespace Oumijia.EplanUi
 {
     // UI-only gallery. Resource resolution is a separate, read-only task.
     // Images passed to ReplaceImages are owned by this control.
+    internal interface IEdzPreviewTheme
+    {
+        void ApplyPreviewTheme(bool dark);
+    }
+
     internal sealed class EdzPreviewPanel : UserControl
     {
         private readonly PictureBox _main = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom };
@@ -191,7 +196,8 @@ namespace Oumijia.EplanUi
                 if (_schematic == null) return;
                 _schematic.Dock = DockStyle.Fill;
                 _stage.Controls.Add(_schematic);
-                _schematic.SendToBack();
+                _schematic.BringToFront();
+                EdzTheme.Paint(_schematic, BackColor.GetBrightness() < 0.5f);
             }
             _schematicSelected = true;
             _main.Visible = false;
