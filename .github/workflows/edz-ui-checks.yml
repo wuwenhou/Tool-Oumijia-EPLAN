@@ -1,13 +1,14 @@
 name: EDZ UI component checks
 on:
   push:
-    branches: [feature/edz-ui-v0.8.0]
+    branches: [feature/edz-ui-v0.8.0, feature/edz-library-v1]
     paths:
       - 'src/Oumijia.EplanUi/Ui/**'
       - 'src/Oumijia.EdzReader/**'
       - 'tests/EdzUiSmoke/**'
       - 'installer/**'
       - 'tools/install-all/**'
+      - 'tools/eplan-scripts/OumijiaRegister2022.cs'
       - '.github/workflows/edz-ui-checks.yml'
 permissions:
   contents: read
