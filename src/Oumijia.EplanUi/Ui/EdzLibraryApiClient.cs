@@ -312,7 +312,25 @@ namespace Oumijia.EplanUi
 
         private async Task<WebResponse> GetResponseAsync(HttpWebRequest request)
         {
-            try { return await request.GetResponseAsync().ConfigureAwait(false); }
+            try
+            {
+                // HttpWebRequest.Timeout does not reliably bound GetResponseAsync().
+                // Race the async request against an explicit timer and abort the request
+                // when the deadline expires so the UI receives a deterministic timeout.
+                Task<WebResponse> responseTask = request.GetResponseAsync();
+                Task timeoutTask = Task.Delay(request.Timeout);
+                Task completed = await Task.WhenAny(responseTask, timeoutTask).ConfigureAwait(false);
+                if (completed != responseTask && !responseTask.IsCompleted)
+                {
+                    request.Abort();
+                    try { await responseTask.ConfigureAwait(false); }
+                    catch { /* Observe the abort exception; the timeout is the useful error. */ }
+                    throw new TimeoutException("Kết nối EDZ Library API quá thời gian chờ (" +
+                        request.Timeout + " ms). Vui lòng kiểm tra mạng hoặc máy chủ.");
+                }
+
+                return await responseTask.ConfigureAwait(false);
+            }
             catch (WebException ex)
             {
                 string detail = ex.Message;
@@ -337,7 +355,7 @@ namespace Oumijia.EplanUi
             request.Headers[HttpRequestHeader.Authorization] = "Bearer " + _token;
             request.Accept = "application/json";
             request.KeepAlive = false;
-            request.Timeout = 60000;
+            request.Timeout = 15000;
             request.ReadWriteTimeout = 120000;
             return request;
         }
