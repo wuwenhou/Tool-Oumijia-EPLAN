@@ -154,9 +154,14 @@ function Invoke-Headless {
 
 function Invoke-Registration {
     param([string]$Dll, [string]$Operation)
+    $verb = if ($Operation -eq 'Register') { 'registered' }
+        elseif ($Operation -eq 'VerifyPrevious') { 'verified-previous' }
+        elseif ($Operation -eq 'Verify') { 'verified' }
+        elseif ($Operation -eq 'Unregister') { 'unregistered' }
+        else { throw "Unsupported registration operation: $Operation" }
     Invoke-Headless -Arguments @('/Auto','/Quiet','/NoSplash','/NoLicenseDialog','/NoUserRightsDialog','/NoLoadWorkspace',
         'ExecuteScript',('/ScriptFile:"' + $registerScript + '"'),('/AssemblyPath:"' + $Dll + '"'),('/Operation:' + $Operation)) `
-        -Log $registrationLog -Required @( ('OK: ' + $(if($Operation -eq 'Register'){'registered'}elseif($Operation -eq 'Verify'){'verified'}else{'unregistered'}) + ' ' + $Dll) ) `
+        -Log $registrationLog -Required @( ('OK: ' + $verb + ' ' + $Dll) ) `
         -AllowNonZeroExitWithMarkers
 }
 
@@ -305,7 +310,9 @@ if ($Phase -in @('MsiSync','MsiRollback','MsiCommit')) {
             Write-Host 'MSI repair verified: all runtime DLLs match current payload.'
             return
         }
-        Invoke-Registration -Dll $finalDll -Operation Verify
+        # The currently installed runtime predates the new Kho EDZ action. Do not
+        # require a new-version action key while validating the old runtime.
+        Invoke-Registration -Dll $finalDll -Operation VerifyPrevious
         $mode = 'Upgrade'
     } elseif (Test-Path -LiteralPath $finalDir) {
         throw 'Untracked final runtime exists; refusing overwrite.'

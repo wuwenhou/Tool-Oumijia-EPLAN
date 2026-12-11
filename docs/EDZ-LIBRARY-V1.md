@@ -26,4 +26,4 @@
 - Import target is Parts Database only.
 
 ## Acceptance guardrails
-Keep MSI 0.8.7 intact. MSI 0.8.9 is a separate registration-hotfix candidate. Kho EDZ uses action ordinal 34 because the previous legacy action table occupied ordinals up to 33. MSI 0.8.8 failed registration and must not be reused. Do not deploy to live production until staging tests pass. Do not publish tokens, production DB files, Telegram sessions, or vendor EDZ files to GitHub.
+Keep MSI 0.8.7 intact. MSI 0.8.9 is a separate registration-hotfix candidate. Kho EDZ uses action ordinal 34; the previous MSI 0.8.7 runtime is verified through the new `VerifyPrevious` operation (six legacy actions), while `Verify` requires all seven candidate actions. MSI 0.8.8 failed and must not be reused. Do not deploy to live production until staging tests pass. Do not publish tokens, production DB files, Telegram sessions, or vendor EDZ files to GitHub.

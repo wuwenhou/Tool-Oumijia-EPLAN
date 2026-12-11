@@ -63,6 +63,11 @@ public class OumijiaRegister2022
                     Register(settings, AssemblyPath, log);
                 else if (String.Equals(Operation, "Unregister", StringComparison.OrdinalIgnoreCase))
                     Unregister(settings, AssemblyPath, log);
+                else if (String.Equals(Operation, "VerifyPrevious", StringComparison.OrdinalIgnoreCase))
+                {
+                    VerifyPrevious(settings, AssemblyPath, AssemblyName.GetAssemblyName(AssemblyPath).FullName);
+                    WriteLog(log, "OK: verified-previous " + AssemblyPath);
+                }
                 else if (String.Equals(Operation, "Verify", StringComparison.OrdinalIgnoreCase))
                 {
                     Verify(settings, AssemblyPath, AssemblyName.GetAssemblyName(AssemblyPath).FullName);
@@ -124,8 +129,9 @@ public class OumijiaRegister2022
             throw new InvalidOperationException("AssemblyPath must be in the isolated 2022 or 2022.staging folder.");
         if (!String.Equals(operation, "Register", StringComparison.OrdinalIgnoreCase) &&
             !String.Equals(operation, "Verify", StringComparison.OrdinalIgnoreCase) &&
+            !String.Equals(operation, "VerifyPrevious", StringComparison.OrdinalIgnoreCase) &&
             !String.Equals(operation, "Unregister", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Operation must be Register, Verify, or Unregister.");
+            throw new InvalidOperationException("Operation must be Register, VerifyPrevious, Verify, or Unregister.");
         if (!String.Equals(operation, "Unregister", StringComparison.OrdinalIgnoreCase) && !File.Exists(dll))
             throw new FileNotFoundException("2022 DLL not found", dll);
     }
@@ -163,13 +169,36 @@ public class OumijiaRegister2022
         WriteLog(log, "OK: registered " + dll);
     }
 
-    private static void Verify(Settings settings, string dll, string name)
+    private static void VerifyModule(Settings settings, string dll, string name)
     {
         AssertString(settings, ModulePath + ".AssemblyName", name);
         AssertString(settings, ModulePath + ".AssemblyPath", dll);
         AssertString(settings, ModulePath + ".TypeName", ModuleType);
         if (!settings.GetBoolSetting(ModulePath + ".LoadOnStart", 0))
             throw new InvalidOperationException("LoadOnStart read-back is false.");
+    }
+
+    // The source runtime being upgraded from MSI 0.8.7 predates the Kho EDZ action.
+    // Verify only the six actions it was required to register; the new candidate's
+    // Verify operation below requires all seven, including ordinal 34.
+    private static void VerifyPrevious(Settings settings, string dll, string name)
+    {
+        VerifyModule(settings, dll, name);
+        for (int i = 0; i < 6; ++i)
+        {
+            string baseKey = ActionsPath + ActionNames[i] + "." + ActionOrdinals[i];
+            AssertString(settings, baseKey + ".AssemblyPath", dll);
+            AssertString(settings, baseKey + ".TypeName", ActionTypes[i]);
+            AssertString(settings, baseKey + ".ModuleName", ModuleName);
+        }
+        WriteLog(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Tool Oumijia", "logs", "register-2022.log"),
+            "VERIFY PREVIOUS OK: six legacy actions; new EDZ Library action intentionally not required");
+    }
+
+    private static void Verify(Settings settings, string dll, string name)
+    {
+        VerifyModule(settings, dll, name);
         for (int i = 0; i < ActionNames.Length; ++i)
         {
             string baseKey = ActionsPath + ActionNames[i] + "." + ActionOrdinals[i];
