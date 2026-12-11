@@ -29,6 +29,15 @@ namespace Oumijia.EplanUi
             MinimumSize = new Size(980, 680);
             BuildUi();
             Load += async delegate { await ConnectAndSearchAsync(); };
+            FormClosing += delegate(object sender, FormClosingEventArgs e)
+            {
+                // Do not dispose the form while a verified transfer is still writing progress/UI state.
+                if (_busy)
+                {
+                    e.Cancel = true;
+                    _status.Text = "Đang tải EDZ. Vui lòng đợi tải hoàn tất trước khi đóng cửa sổ.";
+                }
+            };
         }
 
         private void BuildUi()
