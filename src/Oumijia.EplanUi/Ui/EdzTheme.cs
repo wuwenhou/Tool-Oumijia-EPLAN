@@ -153,6 +153,26 @@ namespace Oumijia.EplanUi
             var tree = control as TreeView;
             if (tree != null)
                 foreach (TreeNode node in tree.Nodes) ResetNode(node, text);
+            var grid = control as DataGridView;
+            if (grid != null)
+            {
+                grid.EnableHeadersVisualStyles = false;
+                grid.BackgroundColor = surface;
+                grid.GridColor = border;
+                grid.DefaultCellStyle.BackColor = surface;
+                grid.DefaultCellStyle.ForeColor = text;
+                grid.DefaultCellStyle.SelectionBackColor = dark ? Accent : Color.FromArgb(214, 230, 248);
+                grid.DefaultCellStyle.SelectionForeColor = dark ? Color.White : Color.FromArgb(24, 44, 68);
+                grid.AlternatingRowsDefaultCellStyle.BackColor = dark
+                    ? Color.FromArgb(34, 35, 37) : Color.FromArgb(250, 250, 251);
+                grid.AlternatingRowsDefaultCellStyle.ForeColor = text;
+                grid.ColumnHeadersDefaultCellStyle.BackColor = background;
+                grid.ColumnHeadersDefaultCellStyle.ForeColor = text;
+                grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = background;
+                grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = text;
+                grid.RowHeadersDefaultCellStyle.BackColor = background;
+                grid.RowHeadersDefaultCellStyle.ForeColor = text;
+            }
             foreach (Control child in control.Controls) Paint(child, dark);
             var header = control as EdzPropertyHeader;
             if (header != null) header.ApplyPalette(dark);

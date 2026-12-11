@@ -183,6 +183,8 @@ namespace Oumijia.EplanUi
             if (item == null) throw new ArgumentNullException("item");
             if (String.IsNullOrWhiteSpace(item.Sha256) || item.Sha256.Length != 64)
                 throw new InvalidOperationException("Bản ghi EDZ không có SHA-256 hợp lệ.");
+            if (item.SizeBytes <= 0)
+                throw new InvalidOperationException("Dung lượng EDZ không hợp lệ.");
             Directory.CreateDirectory(destinationFolder);
 
             EdzLibraryJob job = await CreateDownloadAsync(item.Sha256).ConfigureAwait(false);
@@ -203,9 +205,26 @@ namespace Oumijia.EplanUi
             string stem = item.Sha256.Substring(0, 12) + "-" + safeName;
             string partial = Path.Combine(destinationFolder, stem + ".partial");
             string final = Path.Combine(destinationFolder, stem);
-            if (File.Exists(final) &&
-                String.Equals(await HashFileAsync(final).ConfigureAwait(false), item.Sha256, StringComparison.OrdinalIgnoreCase))
-                return final;
+            if (File.Exists(final))
+            {
+                if (String.Equals(await HashFileAsync(final).ConfigureAwait(false), item.Sha256, StringComparison.OrdinalIgnoreCase))
+                    return final;
+                final = FindAvailablePath(destinationFolder, item.Sha256.Substring(0, 12) + "-" +
+                    Path.GetFileNameWithoutExtension(safeName), Path.GetExtension(safeName));
+            }
+
+            // A previous transfer may have received every byte before the connection
+            // failed. Verify that complete partial locally instead of sending Range: bytes=<total>-.
+            if (File.Exists(partial) && new FileInfo(partial).Length == item.SizeBytes)
+            {
+                string partialHash = await HashFileAsync(partial).ConfigureAwait(false);
+                if (String.Equals(partialHash, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Move(partial, final);
+                    return final;
+                }
+                TryDelete(partial);
+            }
 
             await TransferContentAsync(job.JobId, partial, item.SizeBytes, progress).ConfigureAwait(false);
             var info = new FileInfo(partial);
@@ -220,9 +239,26 @@ namespace Oumijia.EplanUi
                 TryDelete(partial);
                 throw new InvalidDataException("SHA-256 trên Windows không khớp SHA-256 của kho OUMIJIA.");
             }
-            if (File.Exists(final)) File.Delete(final);
+            // Never overwrite another local file, even when a prior partial/final is corrupt.
+            if (File.Exists(final))
+                final = FindAvailablePath(destinationFolder,
+                    item.Sha256.Substring(0, 12) + "-" + Path.GetFileNameWithoutExtension(safeName),
+                    Path.GetExtension(safeName));
             File.Move(partial, final);
             return final;
+        }
+
+        private static string FindAvailablePath(string folder, string stem, string extension)
+        {
+            int index = 1;
+            string path;
+            do
+            {
+                path = Path.Combine(folder, stem + "-copy" + index + extension);
+                index++;
+            }
+            while (File.Exists(path));
+            return path;
         }
 
         private async Task TransferContentAsync(string jobId, string partial, long total, Action<long,long> progress)
