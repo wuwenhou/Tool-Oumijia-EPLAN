@@ -19,7 +19,7 @@ public class OumijiaRegister2022
 
     private static readonly string[] ActionNames = {
         "OumijiaImportEdz", "OumijiaExportEdz", "OumijiaSelfTest",
-        "OumijiaDiagParts", "OumijiaDataPortal", "OumijiaToggleMainMenu"
+        "OumijiaDiagParts", "OumijiaDataPortal", "OumijiaToggleMainMenu", "OumijiaEdzLibrary"
     };
     private static readonly string[] ActionTypes = {
         "Oumijia.EplanAddIn.Actions.ImportEdzAction",
@@ -27,7 +27,8 @@ public class OumijiaRegister2022
         "Oumijia.EplanAddIn.Actions.SelfTestAction",
         "Oumijia.EplanAddIn.Actions.DiagPartsAction",
         "Oumijia.EplanAddIn.Actions.DataPortalAction",
-        "Oumijia.EplanAddIn.Actions.ToggleMainMenuAction"
+        "Oumijia.EplanAddIn.Actions.ToggleMainMenuAction",
+        "Oumijia.EplanAddIn.Actions.EdzLibraryAction"
     };
     private static readonly string[] ActionFields = {
         "AssemblyName", "AssemblyPath", "TypeName", "ModuleName",

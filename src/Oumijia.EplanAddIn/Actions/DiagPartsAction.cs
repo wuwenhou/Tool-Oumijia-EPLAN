@@ -39,6 +39,15 @@ namespace Oumijia.EplanAddIn.Actions
             }
             try
             {
+                using (var form = new EdzLibraryForm()) { }
+                report.AppendLine("UI EdzLibraryForm construct: OK (no network call before Load)");
+            }
+            catch (Exception exLibrary)
+            {
+                report.AppendLine("UI EdzLibraryForm construct LỖI: " + exLibrary);
+            }
+            try
+            {
                 using (var form = new ExportEdzForm()) { }
                 report.AppendLine("UI ExportEdzForm construct: OK");
             }
