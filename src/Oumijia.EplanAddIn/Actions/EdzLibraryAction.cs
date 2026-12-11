@@ -25,7 +25,7 @@ namespace Oumijia.EplanAddIn.Actions
         public bool OnRegister(ref string Name, ref int Ordinal)
         {
             Name = "OumijiaEdzLibrary";
-            Ordinal = 27;
+            Ordinal = 34;
             return true;
         }
 

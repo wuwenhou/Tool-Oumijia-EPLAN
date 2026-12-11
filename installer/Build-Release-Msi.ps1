@@ -4,9 +4,9 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.8.8' # EDZ Library feature candidate; Tool product stays 0.8.0
+$version = '0.8.9' # EDZ Library registration hotfix candidate; Tool product stays 0.8.0
 $transactionId = [Guid]::NewGuid().ToString('D')
-$sourceLabel = 'feature/edz-library-v1 (Tool 0.8.0, assembly 0.8.0.7, MSI 0.8.8 candidate)'
+$sourceLabel = 'feature/edz-library-v1 (Tool 0.8.0, assembly 0.8.0.8, MSI 0.8.9 candidate)'
 $buildDir = Join-Path $root 'src\Oumijia.EplanAddIn\bin\Release\net48'
 $requiredDlls = @(
     'Oumijia.EplAddin.EDZ.dll', 'Oumijia.EplanUi.dll',
@@ -32,7 +32,7 @@ function Token([string]$s) {
 
 foreach ($name in @('Oumijia.EplAddin.EDZ.dll','Oumijia.EplanUi.dll','Oumijia.EdzReader.dll')) {
     $actualVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $buildDir $name)).Version.ToString()
-    if ($actualVersion -ne '0.8.0.7') { throw "Unexpected Tool assembly version: $name ($actualVersion); rebuild the candidate." }
+    if ($actualVersion -ne '0.8.0.8') { throw "Unexpected Tool assembly version: $name ($actualVersion); rebuild the candidate." }
 }
 
 # --- Payload: only freshly built DLLs, with an explicit source/hash manifest ---
