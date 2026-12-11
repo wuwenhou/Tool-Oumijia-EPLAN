@@ -198,6 +198,7 @@ namespace Oumijia.EplanAddIn
             string action = command.ActionCommandLine;
             return String.Equals(action, "OumijiaImportEdz", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, "OumijiaExportEdz", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(action, "OumijiaEdzLibrary", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, "OumijiaDataPortal", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, ToggleMenuActionName, StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, LegacyMenuActionName, StringComparison.OrdinalIgnoreCase) ||
@@ -215,12 +216,13 @@ namespace Oumijia.EplanAddIn
         private static bool IsExpectedEdzGroup(RibbonCommandGroup group, bool hasLegacyMenu)
         {
             List<RibbonCommand> commands = GroupCommands(group);
-            if (commands.Count != 3) return false;
+            if (commands.Count != 4) return false;
             // EPLAN 2022's RibbonCommand has no IndexInCommandGroup property. The
             // dictionary keeps ribbon order, but validating the action set is enough
             // to detect a stale/partial group without depending on that order.
             bool hasImport = false;
             bool hasExport = false;
+            bool hasLibrary = false;
             bool hasMenu = false;
             string expectedMenuAction = hasLegacyMenu ? LegacyMenuActionName : ToggleMenuActionName;
             foreach (RibbonCommand command in commands)
@@ -228,9 +230,10 @@ namespace Oumijia.EplanAddIn
                 string action = command.ActionCommandLine;
                 if (String.Equals(action, "OumijiaImportEdz", StringComparison.OrdinalIgnoreCase)) hasImport = true;
                 else if (String.Equals(action, "OumijiaExportEdz", StringComparison.OrdinalIgnoreCase)) hasExport = true;
+                else if (String.Equals(action, "OumijiaEdzLibrary", StringComparison.OrdinalIgnoreCase)) hasLibrary = true;
                 else if (String.Equals(action, expectedMenuAction, StringComparison.OrdinalIgnoreCase)) hasMenu = true;
             }
-            return hasImport && hasExport && hasMenu;
+            return hasImport && hasExport && hasLibrary && hasMenu;
         }
 
         private static void EnsureEdzGroup(RibbonTab tab, bool hasLegacyMenu)
@@ -264,6 +267,8 @@ namespace Oumijia.EplanAddIn
                 if (group == null) group = tab.AddCommandGroup(CommandGroupName, 0);
                 EnsureCommand(group, "Nhập EDZ", "OumijiaImportEdz");
                 EnsureCommand(group, "Xuất EDZ", "OumijiaExportEdz");
+                EnsureCommand(group, "Kho EDZ", "OumijiaEdzLibrary",
+                    "Tìm kiếm và tải EDZ từ kho OUMIJIA", "Tra cứu các file EDZ đã được xác minh trong kho riêng");
                 EnsureMenuCommand(group, hasLegacyMenu);
             }
             catch (Exception ex) { AddinLog.WriteError("EnsureEdzGroup", ex); }
@@ -376,6 +381,8 @@ namespace Oumijia.EplanAddIn
             RemoveStaleEdzCommands2022(group);
             EnsureCommand(group, "Nhập EDZ", "OumijiaImportEdz");
             EnsureCommand(group, "Xuất EDZ", "OumijiaExportEdz");
+            EnsureCommand(group, "Kho EDZ", "OumijiaEdzLibrary",
+                "Tìm kiếm và tải EDZ từ kho OUMIJIA", "Tra cứu các file EDZ đã được xác minh trong kho riêng");
             EnsureMenuCommand(group, hasLegacyMenu);
             LogCommands2022("EDZ", group);
         }
@@ -406,6 +413,7 @@ namespace Oumijia.EplanAddIn
         {
             if (String.Equals(action, "OumijiaImportEdz", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, "OumijiaExportEdz", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(action, "OumijiaEdzLibrary", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, LegacyMenuActionName, StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(action, ToggleMenuActionName, StringComparison.OrdinalIgnoreCase))
                 return true;

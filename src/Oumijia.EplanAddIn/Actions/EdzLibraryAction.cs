@@ -4,30 +4,28 @@ using Oumijia.EplanUi;
 
 namespace Oumijia.EplanAddIn.Actions
 {
-    /// <summary>Action "OumijiaExportEdz": export parts from the parts database to EDZ packages.</summary>
-    public class ExportEdzAction : IEplAction
+    /// <summary>Opens the private OUMIJIA EDZ catalog browser.</summary>
+    public sealed class EdzLibraryAction : IEplAction
     {
         public bool Execute(ActionCallingContext oActionCallingContext)
         {
             try
             {
-                using (var form = new ExportEdzForm())
-                {
+                using (var form = new EdzLibraryForm())
                     form.ShowDialog();
-                }
                 return true;
             }
             catch (Exception ex)
             {
-                AddinLog.WriteError("ExportEdz", ex);
+                AddinLog.WriteError("EdzLibrary", ex);
                 return false;
             }
         }
 
         public bool OnRegister(ref string Name, ref int Ordinal)
         {
-            Name = "OumijiaExportEdz";
-            Ordinal = 22;
+            Name = "OumijiaEdzLibrary";
+            Ordinal = 27;
             return true;
         }
 

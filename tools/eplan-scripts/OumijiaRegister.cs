@@ -86,6 +86,7 @@ public class OumijiaRegister
                 DeleteAction(settings, "OumijiaDiagParts", 24);
                 DeleteAction(settings, "OumijiaDataPortal", 25);
                 DeleteAction(settings, "OumijiaToggleMainMenu", 26);
+                DeleteAction(settings, "OumijiaEdzLibrary", 27);
 
                 WriteAction(settings, "OumijiaImportEdz", 21,
                     "Oumijia.EplanAddIn.Actions.ImportEdzAction", dllPath, assemblyFullName, logPath);
@@ -99,6 +100,8 @@ public class OumijiaRegister
                     "Oumijia.EplanAddIn.Actions.DataPortalAction", dllPath, assemblyFullName, logPath);
                 WriteAction(settings, "OumijiaToggleMainMenu", 26,
                     "Oumijia.EplanAddIn.Actions.ToggleMainMenuAction", dllPath, assemblyFullName, logPath);
+                WriteAction(settings, "OumijiaEdzLibrary", 27,
+                    "Oumijia.EplanAddIn.Actions.EdzLibraryAction", dllPath, assemblyFullName, logPath);
 
                 // Đọc lại để tự xác nhận giá trị EPLAN sẽ dùng khi khởi động.
                 try
@@ -148,6 +151,7 @@ public class OumijiaRegister
                 DeleteAction(settings, "OumijiaDiagParts", 24);
                 DeleteAction(settings, "OumijiaDataPortal", 25);
                 DeleteAction(settings, "OumijiaToggleMainMenu", 26);
+                DeleteAction(settings, "OumijiaEdzLibrary", 27);
             }
             finally
             {
