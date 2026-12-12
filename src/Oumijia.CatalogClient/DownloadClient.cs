@@ -1,0 +1,371 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace Oumijia.CatalogClient
+{
+    /// <summary>Signed URLs, license keys and session tokens must never reach logs or persistent state.</summary>
+    public static class Redaction
+    {
+        public const string Mask = "[REDACTED]";
+
+        public static string RedactUrl(string url)
+        {
+            if (String.IsNullOrEmpty(url)) return "";
+            Uri uri;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out uri)) return Mask;
+            return uri.Scheme + "://" + uri.Host + (uri.IsDefaultPort ? "" : ":" + uri.Port) + uri.AbsolutePath;
+        }
+
+        public static string RedactSecrets(string text, IEnumerable<string> secrets)
+        {
+            if (String.IsNullOrEmpty(text)) return text;
+            string result = text;
+            foreach (string secret in (secrets ?? Enumerable.Empty<string>())
+                .Where(s => !String.IsNullOrEmpty(s)).OrderByDescending(s => s.Length))
+                result = result.Replace(secret, Mask);
+            return result;
+        }
+    }
+
+    public static class CatalogUrlPolicy
+    {
+        public static Uri Validate(string url, IEnumerable<string> allowedHosts, bool allowLoopbackHttp)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(url ?? "", UriKind.Absolute, out uri))
+                throw new CatalogException("URL_INVALID", "URL is invalid.");
+            if (!String.IsNullOrEmpty(uri.UserInfo))
+                throw new CatalogException("URL_USERINFO_REJECTED", "URL must not contain user information.");
+            if (!String.IsNullOrEmpty(uri.Fragment))
+                throw new CatalogException("URL_FRAGMENT_REJECTED", "URL must not contain a fragment.");
+            if (uri.Scheme == Uri.UriSchemeHttps) { }
+            else if (uri.Scheme == Uri.UriSchemeHttp && allowLoopbackHttp && uri.IsLoopback) { }
+            else throw new CatalogException("HTTPS_REQUIRED", "Only HTTPS is allowed (loopback HTTP in tests only).");
+
+            bool hostAllowed = (allowedHosts ?? Enumerable.Empty<string>())
+                .Any(h => String.Equals(h, uri.Host, StringComparison.OrdinalIgnoreCase));
+            if (!hostAllowed && !(allowLoopbackHttp && uri.IsLoopback))
+                throw new CatalogException("HOST_NOT_ALLOWED", "Host is not in the expected allow-list: " + uri.Host);
+            return uri;
+        }
+    }
+
+    public sealed class SessionActivation
+    {
+        public string SessionToken { get; set; }
+        public DateTime ExpiresAtUtc { get; set; }
+        public string LicenseRef { get; set; }
+    }
+
+    public sealed class DownloadAuthorization
+    {
+        public string AuthorizationId { get; set; }
+        public DateTime ExpiresAtUtc { get; set; }
+        public string DownloadUrl { get; set; }       // bearer secret; memory only
+        public string ExpectedSha256 { get; set; }
+        public long ExpectedSizeBytes { get; set; }
+        public Dictionary<string, string> RequiredHeaders { get; set; }
+        public string IdempotencyKey { get; set; }
+    }
+
+    public sealed class WorkerClientOptions
+    {
+        public string BaseUrl { get; set; }
+        public IReadOnlyCollection<string> AllowedHosts { get; set; }
+        public bool AllowLoopbackHttp { get; set; } = true;
+        public int TimeoutMs { get; set; } = 15000;
+    }
+
+    /// <summary>
+    /// Customer flow: one OUMIJIA License Key only. The license key is transient; only the short-lived
+    /// session token is retained (DPAPI). Request/response field names are DRAFT pending Backend #5.
+    /// </summary>
+    public sealed class WorkerClient : IDisposable
+    {
+        private readonly HttpClient _http;
+        private readonly WorkerClientOptions _options;
+
+        public WorkerClient(WorkerClientOptions options)
+        {
+            if (options == null || String.IsNullOrWhiteSpace(options.BaseUrl)) throw new ArgumentException("BaseUrl is required.", "options");
+            _options = options;
+            var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            _http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(options.TimeoutMs) };
+        }
+
+        public SessionActivation Activate(string licenseKey, string deviceId, string clientVersion)
+        {
+            if (String.IsNullOrWhiteSpace(licenseKey)) throw new CatalogException("LICENSE_KEY_REQUIRED", "License key is required.");
+            var body = new Dictionary<string, object>
+            {
+                ["license_key"] = licenseKey,
+                ["device_id"] = deviceId ?? "",
+                ["client_version"] = clientVersion ?? ""
+            };
+            Dictionary<string, object> response = PostJson("/api/v1/session/activate", body, null);
+            return new SessionActivation
+            {
+                SessionToken = Str(response, "session_token"),
+                ExpiresAtUtc = Date(response, "expires_at"),
+                LicenseRef = Str(response, "license_ref")
+            };
+        }
+
+        public DownloadAuthorization AuthorizeDownload(string sessionToken, string versionId, string idempotencyKey)
+        {
+            if (String.IsNullOrWhiteSpace(sessionToken)) throw new CatalogException("SESSION_REQUIRED", "Session token is required.");
+            if (String.IsNullOrWhiteSpace(versionId)) throw new CatalogException("VERSION_ID_REQUIRED", "version_id is required.");
+            var body = new Dictionary<string, object>
+            {
+                ["version_id"] = versionId,
+                ["idempotency_key"] = idempotencyKey ?? Guid.NewGuid().ToString("N")
+            };
+            Dictionary<string, object> response = PostJson("/api/v1/downloads/authorize", body,
+                new Dictionary<string, string> { ["Authorization"] = "Bearer " + sessionToken });
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            object rawHeaders;
+            if (response.TryGetValue("required_headers", out rawHeaders) && rawHeaders is Dictionary<string, object>)
+                foreach (var kv in (Dictionary<string, object>)rawHeaders) headers[kv.Key] = Convert.ToString(kv.Value);
+            return new DownloadAuthorization
+            {
+                AuthorizationId = Str(response, "authorization_id"),
+                ExpiresAtUtc = Date(response, "expires_at"),
+                DownloadUrl = Str(response, "download_url"),
+                ExpectedSha256 = Str(response, "expected_sha256"),
+                ExpectedSizeBytes = Long(response, "expected_size_bytes"),
+                RequiredHeaders = headers,
+                IdempotencyKey = Str(response, "idempotency_key") ?? idempotencyKey
+            };
+        }
+
+        private Dictionary<string, object> PostJson(string relative, object body, IDictionary<string, string> headers)
+        {
+            Uri baseUri;
+            if (!Uri.TryCreate(_options.BaseUrl, UriKind.Absolute, out baseUri))
+                throw new CatalogException("URL_INVALID", "Worker base URL is invalid.");
+            Uri uri = CatalogUrlPolicy.Validate(new Uri(baseUri, relative).ToString(), _options.AllowedHosts, _options.AllowLoopbackHttp);
+            var serializer = new JavaScriptSerializer();
+            string json = serializer.Serialize(body);
+            using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+            {
+                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                if (headers != null)
+                    foreach (var kv in headers) request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                using (HttpResponseMessage response = _http.SendAsync(request).GetAwaiter().GetResult())
+                {
+                    string text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    if (!response.IsSuccessStatusCode)
+                        throw new CatalogException("WORKER_ERROR",
+                            "Worker returned HTTP " + (int)response.StatusCode + " (" + response.ReasonPhrase + ").");
+                    var parsed = serializer.DeserializeObject(text) as Dictionary<string, object>;
+                    return parsed ?? new Dictionary<string, object>();
+                }
+            }
+        }
+
+        private static string Str(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null; }
+        private static long Long(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToInt64(v, CultureInfo.InvariantCulture) : 0; }
+        private static DateTime Date(Dictionary<string, object> d, string k)
+        {
+            DateTime parsed;
+            return DateTime.TryParse(Str(d, k), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out parsed)
+                ? parsed : DateTime.MinValue;
+        }
+
+        public void Dispose() { _http.Dispose(); }
+    }
+
+    public sealed class R2DownloadOptions
+    {
+        public IReadOnlyCollection<string> AllowedHosts { get; set; }
+        public bool AllowLoopbackHttp { get; set; } = true;
+        public int MaxAttempts { get; set; } = 3;
+        public int TimeoutMs { get; set; } = 15000;
+        public int ReadWriteTimeoutMs { get; set; } = 120000;
+    }
+
+    public sealed class R2DownloadResult
+    {
+        public string FinalPath { get; set; }
+        public string Sha256 { get; set; }
+        public long SizeBytes { get; set; }
+        public int Attempts { get; set; }
+        public long ResumedFrom { get; set; }
+    }
+
+    /// <summary>
+    /// Direct R2 download to a .part file. Enforces URL policy, blocks redirects by default,
+    /// verifies size + SHA-256, and only then atomically renames. Signed URLs are never logged.
+    /// </summary>
+    public sealed class R2Downloader
+    {
+        private readonly R2DownloadOptions _options;
+
+        public R2Downloader(R2DownloadOptions options) { _options = options ?? new R2DownloadOptions(); }
+
+        public async Task<R2DownloadResult> DownloadAsync(DownloadAuthorization authorization,
+            string destinationFolder, string fileName, Action<long, long> progress,
+            Func<DownloadAuthorization> refresh, CancellationToken ct)
+        {
+            if (authorization == null) throw new ArgumentNullException("authorization");
+            Directory.CreateDirectory(destinationFolder);
+            string safeName = SafeName(fileName ?? "download.edz");
+            string part = Path.Combine(destinationFolder, safeName + ".part");
+            int attempts = 0;
+            long resumedFrom = 0;
+
+            while (true)
+            {
+                attempts++;
+                if (authorization.ExpiresAtUtc != DateTime.MinValue && authorization.ExpiresAtUtc <= DateTime.UtcNow && refresh != null)
+                {
+                    authorization = refresh();
+                    continue;
+                }
+                Uri uri = CatalogUrlPolicy.Validate(authorization.DownloadUrl, _options.AllowedHosts, _options.AllowLoopbackHttp);
+                long existing = File.Exists(part) ? new FileInfo(part).Length : 0;
+                resumedFrom = resumedFrom == 0 ? existing : resumedFrom;
+                var request = (HttpWebRequest)WebRequest.Create(uri);
+                request.Method = "GET";
+                request.AllowAutoRedirect = false;
+                request.Timeout = _options.TimeoutMs;
+                request.ReadWriteTimeout = _options.ReadWriteTimeoutMs;
+                request.KeepAlive = false;
+                if (authorization.RequiredHeaders != null)
+                    foreach (var kv in authorization.RequiredHeaders) request.Headers[kv.Key] = kv.Value;
+                if (existing > 0) request.AddRange(existing);
+
+                try
+                {
+                    using (var response = (HttpWebResponse)await request.GetResponseAsync().ConfigureAwait(false))
+                    {
+                        int status = (int)response.StatusCode;
+                        if (status >= 300 && status < 400)
+                            throw new CatalogException("REDIRECT_BLOCKED", "Download redirect was blocked by policy.");
+                        if (status != 200 && status != 206)
+                            throw new CatalogException("DOWNLOAD_HTTP_ERROR", "Download failed with HTTP " + status + ".");
+
+                        bool append = status == 206 && existing > 0;
+                        if (!append) existing = 0;
+                        using (Stream input = response.GetResponseStream())
+                        using (var output = new FileStream(part, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None))
+                        {
+                            long total = response.ContentLength > 0 ? existing + response.ContentLength : 0;
+                            long done = existing;
+                            var buffer = new byte[81920];
+                            int read;
+                            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                output.Write(buffer, 0, read);
+                                done += read;
+                                if (progress != null) progress(done, total);
+                            }
+                        }
+                    }
+                }
+                catch (WebException ex)
+                {
+                    var http = ex.Response as HttpWebResponse;
+                    int status = http == null ? 0 : (int)http.StatusCode;
+                    if (http != null) http.Dispose();
+                    if ((status == 403 || status == 404 || status == 410) && refresh != null && attempts < _options.MaxAttempts)
+                    {
+                        authorization = refresh();
+                        continue;
+                    }
+                    throw new CatalogException("DOWNLOAD_FAILED", "Download failed (" + (status == 0 ? ex.Status.ToString() : "HTTP " + status) + ").");
+                }
+
+                long actualSize = new FileInfo(part).Length;
+                if (actualSize != authorization.ExpectedSizeBytes)
+                {
+                    TryDelete(part);
+                    throw new CatalogException("DOWNLOAD_SIZE_MISMATCH", "Downloaded EDZ size does not match the catalogue record.");
+                }
+                string hash = Sha256File(part);
+                if (!String.Equals(hash, authorization.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDelete(part);
+                    throw new CatalogException("DOWNLOAD_HASH_MISMATCH", "Downloaded EDZ SHA-256 does not match the catalogue record.");
+                }
+                string final = Path.Combine(destinationFolder, safeName);
+                if (File.Exists(final)) final = Path.Combine(destinationFolder, Path.GetFileNameWithoutExtension(safeName) + "-" + hash.Substring(0, 8) + Path.GetExtension(safeName));
+                File.Move(part, final);
+                return new R2DownloadResult { FinalPath = final, Sha256 = hash, SizeBytes = actualSize, Attempts = attempts, ResumedFrom = resumedFrom };
+            }
+        }
+
+        private static string SafeName(string name)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            var sb = new StringBuilder(name.Length);
+            foreach (char ch in name) sb.Append(invalid.Contains(ch) ? '_' : ch);
+            string result = sb.ToString().Trim();
+            return result.Length == 0 ? "download.edz" : result;
+        }
+
+        private static string Sha256File(string path)
+        {
+            using (FileStream s = File.OpenRead(path))
+            using (var h = SHA256.Create())
+                return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
+        }
+
+        private static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
+    }
+
+    /// <summary>DPAPI CurrentUser storage for the short-lived session token. Never stores the License Key.</summary>
+    public sealed class DpapiSessionStore
+    {
+        private readonly string _directory;
+
+        public DpapiSessionStore(string directory)
+        {
+            _directory = directory;
+        }
+
+        public void Save(string name, string value)
+        {
+            Directory.CreateDirectory(_directory);
+            byte[] clear = Encoding.UTF8.GetBytes(value ?? "");
+            byte[] encrypted = ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser);
+            Array.Clear(clear, 0, clear.Length);
+            File.WriteAllBytes(Path.Combine(_directory, name + ".dpapi"), encrypted);
+        }
+
+        public string TryLoad(string name)
+        {
+            try
+            {
+                string path = Path.Combine(_directory, name + ".dpapi");
+                if (!File.Exists(path)) return null;
+                byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+                string value = Encoding.UTF8.GetString(clear);
+                Array.Clear(clear, 0, clear.Length);
+                return value;
+            }
+            catch { return null; }
+        }
+
+        public void Delete(string name)
+        {
+            try
+            {
+                string path = Path.Combine(_directory, name + ".dpapi");
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+    }
+}

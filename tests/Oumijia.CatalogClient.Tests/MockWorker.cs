@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace Oumijia.CatalogClient.Tests
+{
+    /// <summary>Loopback-only mock Worker + License Server + R2 for M3 tests. No real network.</summary>
+    internal sealed class MockWorker : IDisposable
+    {
+        private readonly HttpListener _listener = new HttpListener();
+        private readonly Thread _thread;
+        private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+
+        public int Port { get; private set; }
+        public string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
+
+        public string LicenseKey = "OUMI-FAKE-LICENSE-KEY-0001";
+        public string SessionToken = "sess-fake-" + Guid.NewGuid().ToString("N");
+        public string VersionId = "ver-opaque-0001";
+        public byte[] EdzBytes = Encoding.UTF8.GetBytes("synthetic-edz-bytes-for-m3-tests");
+        public string EdzSha { get { return Sha256Hex(EdzBytes); } }
+        public string RedirectTarget = "http://evil.example/r2/steal";
+
+        // One-shot download behaviors consumed in order: ok | expire | redirect | corrupt | wrongsize
+        public Queue<string> DownloadScript = new Queue<string>();
+        public List<string> Requests = new List<string>();
+        public List<string> Bodies = new List<string>();
+        public List<string> AuthHeaders = new List<string>();
+        public int R2Requests;
+        public string LastDownloadUrl;
+        public string LastIdempotencyKey;
+        public string LastActivationBody;
+        public string LastAuthorizationBody;
+
+        public byte[] SnapshotManifestBytes;
+        public Dictionary<string, byte[]> SnapshotShards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+
+        public MockWorker()
+        {
+            var probe = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            Port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+
+            _listener.Prefixes.Add("http://127.0.0.1:" + Port + "/");
+            _listener.Start();
+            _thread = new Thread(Loop) { IsBackground = true };
+            _thread.Start();
+        }
+
+        private void Loop()
+        {
+            while (_listener.IsListening)
+            {
+                HttpListenerContext context;
+                try { context = _listener.GetContext(); }
+                catch { break; }
+                try { Handle(context); }
+                catch (Exception ex) { TryWrite(context, 500, "{\"error\":\"" + ex.Message.Replace("\"", "'") + "\"}"); }
+            }
+        }
+
+        private void Handle(HttpListenerContext context)
+        {
+            string path = context.Request.Url.AbsolutePath;
+            lock (Requests) Requests.Add(context.Request.HttpMethod + " " + path);
+            if (path == "/api/v1/session/activate" && context.Request.HttpMethod == "POST")
+            {
+                string body = ReadBody(context);
+                LastActivationBody = body;
+                Bodies.Add(body);
+                var parsed = (Dictionary<string, object>)_json.DeserializeObject(body);
+                if (!String.Equals(Convert.ToString(parsed["license_key"]), LicenseKey, StringComparison.Ordinal))
+                {
+                    WriteJson(context, 401, new Dictionary<string, object> { ["error"] = "invalid_license" });
+                    return;
+                }
+                WriteJson(context, 200, new Dictionary<string, object>
+                {
+                    ["session_token"] = SessionToken,
+                    ["expires_at"] = DateTime.UtcNow.AddMinutes(10).ToString("o"),
+                    ["license_ref"] = "lic-ref-opaque-1"
+                });
+                return;
+            }
+            if (path == "/api/v1/downloads/authorize" && context.Request.HttpMethod == "POST")
+            {
+                string body = ReadBody(context);
+                LastAuthorizationBody = body;
+                Bodies.Add(body);
+                AuthHeaders.Add(context.Request.Headers["Authorization"] ?? "");
+                if (!String.Equals(context.Request.Headers["Authorization"], "Bearer " + SessionToken, StringComparison.Ordinal))
+                {
+                    WriteJson(context, 401, new Dictionary<string, object> { ["error"] = "invalid_session" });
+                    return;
+                }
+                var parsed = (Dictionary<string, object>)_json.DeserializeObject(body);
+                LastIdempotencyKey = Convert.ToString(parsed["idempotency_key"]);
+                LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
+                WriteJson(context, 200, new Dictionary<string, object>
+                {
+                    ["authorization_id"] = "auth-opaque-1",
+                    ["expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
+                    ["download_url"] = LastDownloadUrl,
+                    ["expected_sha256"] = EdzSha,
+                    ["expected_size_bytes"] = EdzBytes.Length,
+                    ["required_headers"] = new Dictionary<string, object> { ["X-Test-Client"] = "oumijia" },
+                    ["idempotency_key"] = LastIdempotencyKey
+                });
+                return;
+            }
+            if (path.StartsWith("/r2/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
+            {
+                R2Requests++;
+                string behavior = DownloadScript.Count > 0 ? DownloadScript.Dequeue() : "ok";
+                if (behavior == "redirect")
+                {
+                    context.Response.StatusCode = 302;
+                    context.Response.Headers["Location"] = RedirectTarget;
+                    context.Response.Close();
+                    return;
+                }
+                if (behavior == "expire")
+                {
+                    context.Response.StatusCode = 410;
+                    context.Response.Close();
+                    return;
+                }
+                byte[] payload = EdzBytes;
+                if (behavior == "corrupt") { payload = (byte[])EdzBytes.Clone(); payload[0] ^= 0xFF; }
+                if (behavior == "wrongsize") payload = new byte[Math.Max(1, EdzBytes.Length - 3)];
+
+                long start = 0;
+                string range = context.Request.Headers["Range"];
+                if (!String.IsNullOrEmpty(range) && range.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string spec = range.Substring("bytes=".Length).Split('-')[0];
+                    long.TryParse(spec, out start);
+                    if (start > payload.Length) start = payload.Length;
+                }
+                context.Response.StatusCode = start > 0 ? 206 : 200;
+                if (start > 0)
+                    context.Response.Headers["Content-Range"] = "bytes " + start + "-" + (payload.Length - 1) + "/" + payload.Length;
+                context.Response.ContentType = "application/octet-stream";
+                context.Response.ContentLength64 = payload.Length - start;
+                context.Response.OutputStream.Write(payload, (int)start, (int)(payload.Length - start));
+                context.Response.Close();
+                return;
+            }
+            if (path == "/api/v1/catalog/snapshot/manifest" && context.Request.HttpMethod == "GET")
+            {
+                context.Response.StatusCode = 200;
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = SnapshotManifestBytes.Length;
+                context.Response.OutputStream.Write(SnapshotManifestBytes, 0, SnapshotManifestBytes.Length);
+                context.Response.Close();
+                return;
+            }
+            if (path.StartsWith("/api/v1/catalog/snapshot/shards/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
+            {
+                string key = path.Substring("/api/v1/catalog/snapshot/shards/".Length);
+                byte[] shard;
+                if (!SnapshotShards.TryGetValue(key, out shard))
+                {
+                    context.Response.StatusCode = 404;
+                    context.Response.Close();
+                    return;
+                }
+                context.Response.StatusCode = 200;
+                context.Response.ContentType = "application/octet-stream";
+                context.Response.ContentLength64 = shard.Length;
+                context.Response.OutputStream.Write(shard, 0, shard.Length);
+                context.Response.Close();
+                return;
+            }
+            context.Response.StatusCode = 404;
+            context.Response.Close();
+        }
+
+        private static string ReadBody(HttpListenerContext context)
+        {
+            using (var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
+                return reader.ReadToEnd();
+        }
+
+        private void WriteJson(HttpListenerContext context, int status, object body)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(_json.Serialize(body));
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "application/json";
+            context.Response.ContentLength64 = bytes.Length;
+            context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+            context.Response.Close();
+        }
+
+        private static void TryWrite(HttpListenerContext context, int status, string body)
+        {
+            try
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(body);
+                context.Response.StatusCode = status;
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = bytes.Length;
+                context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                context.Response.Close();
+            }
+            catch { }
+        }
+
+        public static string Sha256Hex(byte[] bytes)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); } catch { }
+            try { _listener.Close(); } catch { }
+            try { _thread.Join(3000); } catch { }
+        }
+    }
+}

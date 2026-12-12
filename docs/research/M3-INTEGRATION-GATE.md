@@ -55,6 +55,29 @@
 - No production data, Telegram session, secret or license data used.
 - Production dependency changes remain a separate owner-approved step after this gate passes.
 
-## 6. Current state
+## 6. Current state (M2)
 
 **NOT RUN / NOT READY for M3.** The M2 harness does not reference EPLAN assemblies and cannot establish add-in native-DLL resolution or lifecycle behavior. The host EPLAN runtime's own SQLite 1.0.94/SQLite 3.8.6 is not a usable provider (no FTS5) and must not be adopted merely because it is present.
+
+## 7. M3 execution evidence (2026-12-12)
+
+Executed via EPLAN Scripting (`W3u.exe … ExecuteScript /ScriptFile:…`) inside the real EPLAN Electric P8 2022.0.3 x64 process. The script loaded the candidate provider assemblies from a test folder by reflection and called `SQLitePCL.Batteries_V2.Init()`. No EPLAN registration or settings were changed. Evidence: `artifacts/m3-eplan-probe/eplan-probe.log`.
+
+| Gate | Result | Evidence |
+|---|---|---|
+| G-01 provider identity in process | **PASS** | `Microsoft.Data.Sqlite 8.0.11`, SQLite `3.41.2` in EPLAN process |
+| G-03 native `e_sqlite3.dll` resolution | **PASS** | loaded module path = `…\m3-eplan-probe\e_sqlite3.dll` after `SetDllDirectory` |
+| G-08 process architecture | **PASS** | `is64bit_process=True` |
+| G-11 provider init | **PASS** | `batteries_init=OK` |
+| G-12 FTS5/unicode61/trigram in process | **PASS** | `ENABLE_FTS5`; `unicode_may=1`; `trigram_1AG40=1`; 2-char=0; CJK 3-char=1 |
+| G-13 connection lifecycle (basic) | **PASS** | close → `ClearAllPools` → reopen → count OK |
+| G-14 pool disposal API | **PASS** | `ClearAllPools` invoked successfully |
+| G-09 wrong-architecture DLL | **NOT RUN** | needs a controlled x86 payload test |
+| G-15 DB swap while EPLAN open | **NOT RUN** | requires the catalog swap implementation in the add-in |
+| G-16 add-in unload/reload | **NOT RUN** | requires add-in lifecycle deployment |
+| G-17 EPLAN restart | **NOT RUN** | requires the integrated add-in |
+| G-18 MSI upgrade/rollback | **NOT RUN** | no MSI change authorized |
+| G-19 end-to-end catalog/download in EPLAN | **NOT RUN** | requires frozen API DTO + integration |
+| G-20..G-23 process-kill, signed URL, UI thread | **NOT RUN** | covered only by the isolated harness in M2/M3 unit tests |
+
+Conclusion: the provider/native/FTS5/initialization path is proven in the EPLAN process. The add-in lifecycle, swap, upgrade and end-to-end integration gates remain **NOT RUN**, so the Tool integration is **NOT READY** for release.

@@ -1,0 +1,14 @@
+﻿date_utc=2026-12-12T17:16:46.4175281+07:00
+vm=DESKTOP-SF4TGUV
+os=Microsoft Windows NT 10.0.19044.0
+dotnet_sdk=8.0.428
+provider=Microsoft.Data.Sqlite 8.0.11 + SQLitePCLRaw.bundle_e_sqlite3 2.1.6
+native_sqlite=3.41.2
+tool_base=e269c6fd278eaec80b0e57963129cd5d1994db62
+branch=agent/m3-windows-catalog-client
+src/Oumijia.CatalogClient net48 exit=0
+src/Oumijia.CatalogClient net481 exit=0
+src/Oumijia.EdzReader net48 exit=0
+src/Oumijia.EplanUi net48 exit=0
+src/Oumijia.EplanAddIn net48 exit=0
+tests/Oumijia.CatalogClient.Tests net48 exit=0
