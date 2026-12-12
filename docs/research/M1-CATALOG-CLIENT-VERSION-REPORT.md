@@ -113,3 +113,13 @@ Files: `.gitattributes` (LF rule for the shared fixture); `CatalogClientVersion.
 5. net481 EPLAN 2026 add-in build could not be exercised on this VM.
 
 No policy ambiguity blocked the implementation: the grammar and fail-closed rules are explicit.
+
+## 9. Delivery record
+
+- Base SHA: `8d4ea6f94a884295e70794984f883ae080f1d914`.
+- Implementation commit SHA: `6618a2f4da4897b03de35e11f55c19599c3a36a5`.
+- Remote HEAD verification after pushing the implementation commit:
+  `git ls-remote origin refs/heads/agent/m1-cross-platform-version-compatibility`
+  → `6618a2f4da4897b03de35e11f55c19599c3a36a5`.
+- This report was then finalized (delivery record + fixture-source notes) in a documentation-only follow-up commit; the branch tip after that commit is the value returned by `git ls-remote` and reported on Issue #7.
+- Shared fixture source commit: `d749757b4ad014dea52f45f7e26fa29967761639` (Backend repository).
