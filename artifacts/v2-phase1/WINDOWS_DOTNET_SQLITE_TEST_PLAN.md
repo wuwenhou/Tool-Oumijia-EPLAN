@@ -264,3 +264,36 @@ Never commit license keys, Telegram identifiers, customer EPLAN data, live presi
 - Do not create/use Cloudflare resources, live R2 objects or production endpoints.
 - Do not merge this review branch into main.
 - The 36/36 Python SQLite 3.45.3 prototype result is not a substitute for the actual Windows/.NET provider tests.
+
+## 13. AGENT-01 handoff addendum (Phase 1.8)
+
+**Added:** 2026-12-12 by AGENT 01 (VMware VM `DESKTOP-SF4TGUV`) during the Windows prototype handoff. Sections 1–12 above are unchanged.
+
+### 13.1 Prototype artifacts present on this branch
+
+| File | SHA-256 | Bytes |
+|---|---|---|
+| `local_catalog_schema_v2.sql` | `ec38ca4145b0b9d4a08825de1907e02772969a8fff720b48bd72d80e227eae2d` | 24 568 |
+| `validate_schema_v2.py` | `bbca0bbf1d1f7c2dbe69ea5c3ea564c67b7ae938352892233193ae9d16047e26` | 25 177 |
+| `validation-v2.log` | `b4b275a1800c66722dd930b9dbd8bbcaccdd94b71a322a62ca1f4d3795c3faa6` | 8 888 |
+| `validation-v2-result.json` | `32abc1b9881a94ec157e7b1644667c8c48fff9e6f824afbe0dc612c05c51c214` | 7 188 |
+
+Hashes were recomputed before upload and match `PHASE1_7_WINDOWS_COMPAT_D1R2_V0.3_REVIEW.md` §0. Harness result: `TOTAL=36 PASS=36 FAIL=0 sqlite=3.45.3`.
+
+### 13.2 Evidence classification (explicit)
+
+| Evidence | Proves | Does not prove |
+|---|---|---|
+| 36/36 prototype | Proposed schema/projection logic in **Python `sqlite3` 3.45.3 on Windows** | The **.NET SQLite provider** (native build, x64 interop, pooling) |
+| File-lock test T19 (`os.replace` with a Python handle open) | Windows OS share-mode locking for a Python-held file handle | The .NET provider's handle lifetime or pooling behavior; **not** process-kill recovery |
+| `.part` verify/rename and URL redaction helpers | Expected algorithm behavior in a harness | That the shipped .NET client implements them |
+
+Sections 5 and 6 of this plan remain the required gates for the .NET provider and process-kill recovery.
+
+### 13.3 Reproduction note
+
+`validate_schema_v2.py` currently contains an absolute workspace path (`ART = C:\Users\oumijia\Documents\Default Project\artifacts\v2-phase1`). On another machine, adjust that constant or place the files in the same layout. Changing the committed file will change its SHA-256, so keep the hash comparison separate from a modified copy.
+
+### 13.4 Tóm tắt tiếng Việt
+
+Bốn artifact prototype Phase 1.7 đã được upload kèm hash khớp báo cáo; test plan .NET SQLite đã có sẵn trên branch và được giữ nguyên, bổ sung phân loại bằng chứng: kết quả 36/36 và file-lock hiện chỉ là **Python/Windows prototype evidence**, chưa chứng minh .NET provider hay process-kill recovery. Luồng R2 production vẫn chờ DTO contract.

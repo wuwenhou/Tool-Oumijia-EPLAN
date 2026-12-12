@@ -1,0 +1,224 @@
+{
+  "total": 36,
+  "pass": 36,
+  "fail": 0,
+  "sqlite": "3.45.3",
+  "results": [
+    {
+      "name": "T01_schema_objects",
+      "status": "PASS",
+      "expected": "required objects",
+      "actual": "['catalog_search', 'v_catalog_projection']"
+    },
+    {
+      "name": "T02a_exact_part_key_binary",
+      "status": "PASS",
+      "expected": "only P1, exact case",
+      "actual": "[('P1', '6ES7 215-1AG40-0XB0')]"
+    },
+    {
+      "name": "T02b_norm_is_additional_only",
+      "status": "PASS",
+      "expected": "2 normalized matches, canonical unchanged",
+      "actual": "[('P1',), ('P2',)]"
+    },
+    {
+      "name": "T03_catalog_not_keyed_by_sha",
+      "status": "PASS",
+      "expected": "4 rows / 4 record IDs / 1 SHA (SHA not unique)",
+      "actual": "(4, 4, 1)"
+    },
+    {
+      "name": "T04a_primary_related_preserved",
+      "status": "PASS",
+      "expected": "PRIMARY+RELATED preserved for both versions",
+      "actual": "[('PRIMARY',), ('PRIMARY',), ('RELATED',), ('RELATED',)]"
+    },
+    {
+      "name": "T04b_one_primary_per_artifact",
+      "status": "PASS",
+      "expected": "second PRIMARY rejected",
+      "actual": "UNIQUE constraint failed: artifact_product_links.artifact_id"
+    },
+    {
+      "name": "T05a_selection_from_product_table",
+      "status": "PASS",
+      "expected": "P1/V1 selected, P2 review",
+      "actual": "[('P1', 'V1', 1, 'SELECTED'), ('P1', 'V2', 0, 'SELECTED'), ('P2', 'V1', 0, 'REVIEW_REQUIRED'), ('P2', 'V2', 0, 'REVIEW_REQUIRED')]"
+    },
+    {
+      "name": "T05b_no_per_publication_is_current",
+      "status": "PASS",
+      "expected": "artifact_versions has no is_current",
+      "actual": "['version_id', 'artifact_id', 'blob_id', 'sha256', 'version_label', 'version_state', 'origin_classification', 'created_at']"
+    },
+    {
+      "name": "T05c_selection_flip_applied",
+      "status": "PASS",
+      "expected": "[('V1',0),('V2',1)]",
+      "actual": "[('V1', 0), ('V2', 1)]"
+    },
+    {
+      "name": "T06_pending_cache_searchable",
+      "status": "PASS",
+      "expected": "[(1, 0, 'PENDING_CACHE')]",
+      "actual": "[(1, 0, 'PENDING_CACHE')]"
+    },
+    {
+      "name": "T07_available_download_capable",
+      "status": "PASS",
+      "expected": "[(1, 1, 'AVAILABLE')]",
+      "actual": "[(1, 1, 'AVAILABLE')]"
+    },
+    {
+      "name": "T08_no_license_quota_secret_or_private_ids",
+      "status": "PASS",
+      "expected": "no forbidden columns",
+      "actual": "[]"
+    },
+    {
+      "name": "T09a_labels_exact",
+      "status": "PASS",
+      "expected": "exact owner labels",
+      "actual": "{'SOURCE_ORIGINAL': 'Original source file — EPLAN import not independently verified.', 'STRUCTURAL_ONLY': 'Package structure checked — EPLAN import not confirmed.', 'EPLAN_APPROVED': 'EPLAN import tested successfully on {version}.', 'GENERATED_UNVERIFIED': 'Not validated.'}"
+    },
+    {
+      "name": "T09b_source_original_visible",
+      "status": "PASS",
+      "expected": "('SOURCE_ORIGINAL', 1)",
+      "actual": "('SOURCE_ORIGINAL', 1)"
+    },
+    {
+      "name": "T09c_generated_unverified_hidden",
+      "status": "PASS",
+      "expected": "GENERATED_UNVERIFIED hidden",
+      "actual": "[('GENERATED_UNVERIFIED', 0), ('GENERATED_UNVERIFIED', 0)]"
+    },
+    {
+      "name": "T10_latest_fail_supersedes_pass",
+      "status": "PASS",
+      "expected": "GENERATED_UNVERIFIED/FAIL, both rows retained",
+      "actual": "([('GENERATED_UNVERIFIED', 'FAIL')], 2)"
+    },
+    {
+      "name": "T11a_not_approved_outside_matrix",
+      "status": "PASS",
+      "expected": "not EPLAN_APPROVED",
+      "actual": "[('GENERATED_UNVERIFIED',)]"
+    },
+    {
+      "name": "T11b_approved_inside_matrix",
+      "status": "PASS",
+      "expected": "EPLAN_APPROVED/2022.0.3",
+      "actual": "[('EPLAN_APPROVED', '2022.0.3')]"
+    },
+    {
+      "name": "T12a_conflict_hides_candidates",
+      "status": "PASS",
+      "expected": "all hidden",
+      "actual": "[('ART1', 1, 0), ('ART1', 1, 0), ('ART1', 1, 0), ('ART1', 1, 0), ('ART2', 1, 0)]"
+    },
+    {
+      "name": "T12b_manual_resolution_unhides",
+      "status": "PASS",
+      "expected": "all unhidden",
+      "actual": "[(0,), (0,), (0,), (0,), (0,)]"
+    },
+    {
+      "name": "T13_history_retained",
+      "status": "PASS",
+      "expected": "3 versions before/after",
+      "actual": "(3, 3)"
+    },
+    {
+      "name": "T24_conflicting_evidence_blocks",
+      "status": "PASS",
+      "expected": "not searchable",
+      "actual": "[(0,)]"
+    },
+    {
+      "name": "T25_inventory_never_qualifies",
+      "status": "PASS",
+      "expected": "not searchable",
+      "actual": "[(0,)]"
+    },
+    {
+      "name": "T26_unproven_archived_excluded_history_kept",
+      "status": "PASS",
+      "expected": "not searchable, row kept",
+      "actual": "([(0,)], 1)"
+    },
+    {
+      "name": "T14_manifest_and_opaque_cursor",
+      "status": "PASS",
+      "expected": "opaque text watermark/cursor",
+      "actual": "(('snap_opaque_A', 'snap_opaque_prev', 'wm_opaque_42', '0.8.0.8', 'text'), ('cur_opaque_abc', 'text'))"
+    },
+    {
+      "name": "T15_delta_base_snapshot_binding",
+      "status": "PASS",
+      "expected": "mismatched base rejected",
+      "actual": "delta base snapshot mismatch"
+    },
+    {
+      "name": "T16_replay_idempotent",
+      "status": "PASS",
+      "expected": "second insert rejected, 1 row",
+      "actual": "(IntegrityError('UNIQUE constraint failed: sync_event_applied.event_id'), 1)"
+    },
+    {
+      "name": "T17_tombstone_soft_withdraw",
+      "status": "PASS",
+      "expected": "(1,'UNAVAILABLE',0,0), row retained",
+      "actual": "([(1, 'UNAVAILABLE', 0, 0), (1, 'UNAVAILABLE', 0, 0)], 2, 2)"
+    },
+    {
+      "name": "T18_expired_cursor_recovery",
+      "status": "PASS",
+      "expected": "True/False/False",
+      "actual": "(True, False, False)"
+    },
+    {
+      "name": "T19_atomic_swap_requires_no_open_handle",
+      "status": "PASS",
+      "expected": "replace blocked while open, succeeds after close",
+      "actual": "(PermissionError(13, 'Access is denied'), 2)"
+    },
+    {
+      "name": "T20a_fts_unicode_prefix",
+      "status": "PASS",
+      "expected": ">=1 match",
+      "actual": "4"
+    },
+    {
+      "name": "T20b_fts_trigram_substring",
+      "status": "PASS",
+      "expected": ">=1 match",
+      "actual": "4"
+    },
+    {
+      "name": "T20c_fts_trigram_mid_token",
+      "status": "PASS",
+      "expected": ">=1 match",
+      "actual": "4"
+    },
+    {
+      "name": "T21_part_verify_and_atomic_rename",
+      "status": "PASS",
+      "expected": "match promotes; mismatch keeps .part, no final",
+      "actual": "(True, True, False, False, True, False)"
+    },
+    {
+      "name": "T22_signed_url_redaction",
+      "status": "PASS",
+      "expected": "query removed",
+      "actual": "https://r2.example.com/edz/sha256/ab/x.edz"
+    },
+    {
+      "name": "T23_integrity",
+      "status": "PASS",
+      "expected": "ok",
+      "actual": "ok"
+    }
+  ]
+}
