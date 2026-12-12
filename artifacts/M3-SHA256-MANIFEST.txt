@@ -15,3 +15,4 @@ e4e8110d1d56f9e40cfc8681b7341a33e4d3614606e2e66ee5cb2a248cc2a546  docs/research/
 6e5916b5ce166add09a76ff42ce4a22d57c2cd09a90139aca09741cba9faef4e  artifacts/m3-eplan-probe/EplanSqliteProbe.cs  7051
 4feb46e0c9fec07065f65dc993a03dde6281fa3387121357614a1f15ec4b68c7  artifacts/m3-eplan-probe/eplan-probe.log  1480
 8ff84bfc00b2d58f5d7b0008373f540648fb5fa8fb28e34f2a20739f05f74e81  artifacts/m3-eplan-probe/.gitignore  45
+8964b9048db88bc66d98b28a86cf97b16378761dc7c782b624e389ece63fba70  artifacts/M3-DELIVERY.json  496
