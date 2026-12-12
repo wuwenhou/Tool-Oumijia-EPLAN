@@ -1,0 +1,47 @@
+<Project>
+  <!--
+    Catalog-client-version build metadata.
+    This is SEPARATE from the Tool product <Version> and from the DLL file version.
+    Default UNASSIGNED means NOT_ENABLED: the Tool release is not a supported catalog client.
+    A future, owner-approved release supplies a value explicitly, e.g.
+      dotnet build ... -p:CatalogClientVersion=1.2.0.0
+    The value is validated here and embedded as AssemblyMetadata, never as AssemblyVersion.
+  -->
+  <PropertyGroup>
+    <CatalogClientVersion Condition="'$(CatalogClientVersion)' == ''">UNASSIGNED</CatalogClientVersion>
+    <_CcvEnabled>false</_CcvEnabled>
+    <_CcvEnabled Condition="'$(CatalogClientVersion)' != 'UNASSIGNED'">true</_CcvEnabled>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CatalogClientVersion)' != 'UNASSIGNED'">
+    <_CcvFormatOk>$([System.Text.RegularExpressions.Regex]::IsMatch('$(CatalogClientVersion)', '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'))</_CcvFormatOk>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CatalogClientVersion)' != 'UNASSIGNED' And '$(_CcvFormatOk)' == 'True'">
+    <_CcvMajor>$([System.Text.RegularExpressions.Regex]::Match('$(CatalogClientVersion)', '^(0|[1-9][0-9]*)\.').Groups[1].Value)</_CcvMajor>
+    <_CcvMinor>$([System.Text.RegularExpressions.Regex]::Match('$(CatalogClientVersion)', '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.').Groups[2].Value)</_CcvMinor>
+    <_CcvPatch>$([System.Text.RegularExpressions.Regex]::Match('$(CatalogClientVersion)', '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.').Groups[3].Value)</_CcvPatch>
+    <_CcvBuild>$([System.Text.RegularExpressions.Regex]::Match('$(CatalogClientVersion)', '\.(0|[1-9][0-9]*)$').Groups[1].Value)</_CcvBuild>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <_CcvMajor Condition="'$(_CcvMajor)' == ''">0</_CcvMajor>
+    <_CcvMinor Condition="'$(_CcvMinor)' == ''">0</_CcvMinor>
+    <_CcvPatch Condition="'$(_CcvPatch)' == ''">0</_CcvPatch>
+    <_CcvBuild Condition="'$(_CcvBuild)' == ''">0</_CcvBuild>
+  </PropertyGroup>
+
+  <Target Name="ValidateCatalogClientVersion" BeforeTargets="BeforeCompile" Condition="'$(CatalogClientVersion)' != 'UNASSIGNED'">
+    <Error Condition="'$(_CcvFormatOk)' != 'True'" Text="CatalogClientVersion '$(CatalogClientVersion)' must be canonical MAJOR.MINOR.PATCH.BUILD: exactly four ASCII decimal components, no leading zeros, no signs or whitespace." />
+    <Error Condition="$([System.Int64]::Parse('$(_CcvMajor)')) &gt; 2147483647" Text="CatalogClientVersion major component exceeds 2147483647." />
+    <Error Condition="$([System.Int64]::Parse('$(_CcvMinor)')) &gt; 2147483647" Text="CatalogClientVersion minor component exceeds 2147483647." />
+    <Error Condition="$([System.Int64]::Parse('$(_CcvPatch)')) &gt; 2147483647" Text="CatalogClientVersion patch component exceeds 2147483647." />
+    <Error Condition="$([System.Int64]::Parse('$(_CcvBuild)')) &gt; 2147483647" Text="CatalogClientVersion build component exceeds 2147483647." />
+  </Target>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Oumijia.CatalogClientVersion" Value="$(CatalogClientVersion)" />
+    <AssemblyMetadata Include="Oumijia.CatalogClientVersionEnabled" Value="$(_CcvEnabled)" />
+    <AssemblyMetadata Include="Oumijia.ToolProductVersion" Value="$(Version)" />
+  </ItemGroup>
+</Project>

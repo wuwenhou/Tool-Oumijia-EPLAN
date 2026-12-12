@@ -1,0 +1,2 @@
+﻿ASSIGNED_1.2.0.0: Oumijia.CatalogClientVersion=1.2.0.0; Oumijia.CatalogClientVersionEnabled=true; Oumijia.ToolProductVersion=0.7.3
+DEFAULT: Oumijia.CatalogClientVersion=UNASSIGNED; Oumijia.CatalogClientVersionEnabled=false; Oumijia.ToolProductVersion=0.7.3

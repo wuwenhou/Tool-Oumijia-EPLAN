@@ -78,6 +78,15 @@ src/Oumijia.EplanUi/          UI chung: ImportEdzForm, ExportEdzForm, mô hình 
 src/Oumijia.EdzReader/        đọc cục bộ tên/hãng/mã hàng trong EDZ
 ```
 
+## Catalog client version (separate from product version)
+
+Tool product version `0.7.3` is unchanged. The catalog client version is a separate, optional build metadata value, `UNASSIGNED`/`NOT_ENABLED` for this release. See [CATALOG-CLIENT-VERSION.md](CATALOG-CLIENT-VERSION.md).
+
+```powershell
+# Optional explicit value for a future owner-approved release; validated at build time.
+dotnet build src/Oumijia.EdzReader/Oumijia.EdzReader.csproj -c Release -p:CatalogClientVersion=1.2.0.0
+```
+
 ## Compile-check Script Edition
 
 Luôn kiểm tra vì EPLAN biên dịch script lúc chạy:
