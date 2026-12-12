@@ -28,3 +28,4 @@ c0145c95a6be608e78fc799c6960251e13d9988fc105cf7d9781a0eb1a3bedd9  artifacts/m2-f
 2757b0c8d12bf4e0129bdc93a6bbf1f52bf5a7b45aeabb71cd2377f41569c509  artifacts/m2-full-S3/update-S3.json  2858
 64c16db9d310aa2d6eefe7c45029ecc3b8fbe6d547da50f94d6ae91b3f4f41c0  artifacts/m2-full-S3/concurrent-S3.json  3003
 90a840b607085b2013668faba18f19d21c79b3460e6e94936f10401ea35a2585  artifacts/m2-resume/resume-S1.json  180
+4b5a100c8c0f4169dff219f091af2c127bcfd45df3e8ac2ed2f7fd921caea6c5  artifacts/M2-DELIVERY.json  510
