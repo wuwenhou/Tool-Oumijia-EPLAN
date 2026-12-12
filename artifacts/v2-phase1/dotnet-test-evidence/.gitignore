@@ -1,0 +1,5 @@
+# Synthetic, regenerable SQLite databases are not committed.
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
