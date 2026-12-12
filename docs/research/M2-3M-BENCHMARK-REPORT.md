@@ -191,6 +191,69 @@ The workload profile used here matches Issue #4 exactly: 3M artifacts, 3M curren
 - Implementation commit and remote HEAD: recorded in `artifacts/M2-DELIVERY.json` and the Issue #8 comment after `git ls-remote`.
 - SHA-256 manifest of changed files: `artifacts/M2-SHA256-MANIFEST.txt`.
 
-## 12. Tóm tắt tiếng Việt
+## 12. Post-review evidence follow-up (corrective commit)
+
+This section answers the Coordinator follow-up. All previous 3M numbers (§5) are preserved as historical evidence from implementation commit `58a3d89`; the 3M profiles were **not** re-run because the benchmark path did not change. The new checks run on a **300 000-row** synthetic S1 database (`artifacts/m2-evidence-followup/`, SQLite 3.41.2, Microsoft.Data.Sqlite 8.0.11).
+
+### 12.1 EXPLAIN QUERY PLAN (actual output, sample scale)
+
+| Query | Plan detail (verbatim) |
+|---|---|
+| Exact part lookup | `SEARCH catalog_search USING COVERING INDEX idx_search_part_norm (part_key_norm=?)` |
+| Filename prefix | `SEARCH catalog_search USING COVERING INDEX idx_search_filename_key (filename_key>? AND filename_key<?)` |
+| unicode61 FTS token | `SCAN fts_u VIRTUAL TABLE INDEX 32:M4` |
+| Trigram substring | `SCAN fts_t VIRTUAL TABLE INDEX 0:M3` |
+| Manufacturer filter | `SEARCH catalog_search USING COVERING INDEX idx_search_mfr_norm (manufacturer_norm=?)` |
+
+All five plans were captured; none is inferred. Raw output: `evidence-console.log` + `evidence-results.json` (`query_plans`). The plans are sample-scale evidence; 3M plan shape was not re-captured.
+
+### 12.2 1- and 2-Unicode-character substrings
+
+| Input | Normalized | Unicode chars | Trigram hits | Supported |
+|---|---|---:|---:|---|
+| `đ` | `d` | 1 | 0 | **No** |
+| `Độ` | `do` | 2 | 0 | **No** |
+| `Độn` | `don` | 3 | 47 102 | Yes |
+| `電` | `電` | 1 | 0 | **No** |
+| `電動` | `電動` | 2 | 0 | **No** |
+| `電動機` | `電動機` | 3 | 1 | Yes |
+
+Trigram does **not** accelerate terms shorter than 3 consecutive Unicode characters. Measured fallback for a 2-character term: `title_norm LIKE '%do%'` → 29 997 hits in **93.8 ms** at 300k rows (full scan, not trigram-accelerated; 3M not measured). Short-term search therefore needs an explicit product decision (prefix/token search or a separate n-gram index), not a trigram claim.
+
+### 12.3 Punctuation, quotes and FTS operator/injection
+
+Valid punctuation/quoted input through parameter binding + phrase escaping:
+
+| Input | Escaped | Hits | Result |
+|---|---|---|---:|
+| `ABC-123/XY_9.8 "quoted" (test)` | `"ABC-123/XY_9.8 ""quoted"" (test)"` | 1 | **PASS** |
+
+Adversarial inputs (raw vs escaped, canary table intact after every case):
+
+| Input | Raw outcome | Escaped outcome | Canary |
+|---|---|---|---|
+| `AND` | rejected: `fts5: syntax error near "AND"` | accepted | alive |
+| `"` | rejected: `unterminated string` | accepted | alive |
+| `NEAR(` | rejected: `fts5: syntax error` | accepted | alive |
+| `part_key_norm:secret` | **accepted** (valid FTS column filter — changes query semantics) | accepted as literal phrase | alive |
+| `'; DROP TABLE canary; --` | rejected: `fts5: syntax error` | accepted | alive |
+
+Interpretation: SQL parameter binding prevents SQL structure changes (canary survives), but FTS5 has its own query language. `part_key_norm:secret` demonstrates that accepting adversarial input without error is not proof of safety. Every user term must be escaped as a quoted FTS phrase.
+
+**Escaping status: verified only in the harness. The production Windows client does not implement or verify FTS escaping → NOT READY for M3.** Do not claim safety based only on rejected adversarial inputs.
+
+### 12.4 M3 integration gate
+
+Native-DLL resolution, x86/x64 loading, initialization/disposal and runtime lifecycle inside the actual EPLAN add-in remain **NOT RUN**. The explicit gate and exit criteria are in `docs/research/M3-INTEGRATION-GATE.md`.
+
+### 12.5 Not READY list
+
+- Production FTS escaping and query-building not implemented/verified.
+- 1–2 character substring search not solved (full-scan fallback only).
+- EPLAN add-in provider/native DLL lifecycle not tested (M3 gate).
+- No SQLite provider exists in the Tool; production integration is not authorized.
+- 3M query plans not re-captured (sample-scale plans only).
+
+## 13. Tóm tắt tiếng Việt
 
 Đã chạy benchmark thật trên VMware cho đủ 3 triệu bản ghi EDZ tổng hợp với cả ba chiến lược index. Provider duy nhất có FTS5 (unicode61 + trigram) là `Microsoft.Data.Sqlite 8.0.11` + `SQLitePCLRaw.bundle_e_sqlite3 2.1.6` (SQLite 3.41.2); provider của host EPLAN (SQLite 3.8.6) và `System.Data.SQLite.Core 1.0.119` (SQLite 3.46.1) đều không có FTS5. S1 (dual FTS) cho DB 3.94 GB, load 137 s + index/FTS 78 s; exact/prefix/filename/manufacturer dưới 0.06 ms p99; substring 8.5 ms p99; token/prefix có `ORDER BY rank` ~255–343 ms p99 nhưng bỏ rank chỉ 0.075–19.8 ms. S2 (unicode only) 3.00 GB, không substring. S3 (trigram only) 3.66 GB, mất token search. Đề xuất S1 cho lần triển khai đầu, hoặc S2 nếu bỏ substring; provider candidate là Microsoft.Data.Sqlite nhưng **NOT READY** cho production integration cho đến khi test trong tiến trình EPLAN thật.

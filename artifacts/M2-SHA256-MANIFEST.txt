@@ -1,12 +1,12 @@
 1d81208d19f7036f1f43dd4db5edc3bf76e643a0e76cc6b6faa0112aba2785b8  tests/Oumijia.CatalogBenchmark/Oumijia.CatalogBenchmark.csproj  718
-08f17498de1d1f51d876c94792bc04d62d73233c9cd7b2a9a7eda0422fe441a9  tests/Oumijia.CatalogBenchmark/Program.cs  68181
+389a9501738fce4a622456b9da5eeb9fc55b55bf6107adae38f190779e8ebb2b  tests/Oumijia.CatalogBenchmark/Program.cs  80631
 9e6b4d9961e2a7642778d8152e05092c6cb7eaf05256d1bd20dd3512b10d18e1  tests/Oumijia.CatalogBenchmark/README.md  2817
 3a8efb43c1bfc6378f63c5a2c32930dfc5f8d4335326cd277dcc8e7ec906b40d  tests/Oumijia.CatalogBenchmark/host-provider-probe.ps1  1755
 0060a07646bcb65ad2432fc91de998a612aa7a52b504c6eb7c99f1db640fd8ff  tests/Oumijia.CatalogBenchmark.SystemData/Oumijia.CatalogBenchmark.SystemData.csproj  561
 b035c91af6801536164d3591adb64f6fac41c147b6f7b2e0b504da9ce1972c72  tests/Oumijia.CatalogBenchmark.SystemData/Program.cs  1836
 fcfe99f046db2f9ff555134deae62f587a88f549ca585273e3376bf8032c9419  docs/research/M2-PROVIDER-COMPATIBILITY.md  5132
 ab1f0c50eb1d3aac3eb30ed646b1cb5339c5ada34af4f97d92aa62227523ae53  docs/research/M2-LOCAL-DB-CONTRACT.md  4817
-73ec7cde7eb4c44ece6864d44904bb86b4b9083fde4c3e78a8595e7ca9e1ad01  docs/research/M2-3M-BENCHMARK-REPORT.md  13082
+cb476b7c3d489c7289347d5f9170cdb9c0aa09442f5d832d74462185ac850b39  docs/research/M2-3M-BENCHMARK-REPORT.md  17020
 b20e29149b53d9d205942c1da7c4c590292f723f17bd4e59bf128818dcbfee01  artifacts/m2-evidence/host-provider-probe.log  1406
 223e20ddcd5da8ae3b50bb25f23075bd1f3cf6ab70456c0a5d08168b4bf94fa7  artifacts/m2-evidence/system-data-sqlite-probe.log  2632
 75d82fe794338a21fa8ca2d20967696177de594c4aa161cf8c0dffa66d31af72  artifacts/m2-evidence/m1-fixture-tests.log  9788
@@ -29,3 +29,6 @@ c0145c95a6be608e78fc799c6960251e13d9988fc105cf7d9781a0eb1a3bedd9  artifacts/m2-f
 64c16db9d310aa2d6eefe7c45029ecc3b8fbe6d547da50f94d6ae91b3f4f41c0  artifacts/m2-full-S3/concurrent-S3.json  3003
 90a840b607085b2013668faba18f19d21c79b3460e6e94936f10401ea35a2585  artifacts/m2-resume/resume-S1.json  180
 4b5a100c8c0f4169dff219f091af2c127bcfd45df3e8ac2ed2f7fd921caea6c5  artifacts/M2-DELIVERY.json  510
+5c885e1f92c5e1b22ce09936303118e6fcfa275a8824fa4dafcd60928db55ddb  docs/research/M3-INTEGRATION-GATE.md  3945
+d5f8bcc3bcc859ce3bb8740c0d9d32275b9d192a569562105f3b122f716f4c8d  artifacts/m2-evidence-followup/evidence-results.json  3804
+324dfb817034ccc24cfc2ce78c5e2953e852e35a01817579d68278ea6fb39b58  artifacts/m2-evidence-followup/evidence-console.log  5840

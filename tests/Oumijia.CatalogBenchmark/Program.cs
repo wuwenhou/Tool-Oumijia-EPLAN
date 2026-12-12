@@ -49,6 +49,7 @@ namespace Oumijia.CatalogBenchmark
                 {
                     case "provider-probe": return ProviderProbe(opt);
                     case "query": return Query(opt);
+                    case "evidence": return EvidenceMode(opt);
                     case "load": return Load(opt);
                     case "bench": return Bench(opt);
                     case "update": return Update(opt);
@@ -98,6 +99,212 @@ namespace Oumijia.CatalogBenchmark
             }
             WriteResults("provider-results.json");
             return 0;
+        }
+
+        // =============================================================== evidence
+        // Query plans, short-substring limits, punctuation and FTS operator handling.
+        // Sample scale only: the accepted 3M benchmark numbers are preserved from commit 58a3d89.
+        private static int EvidenceMode(Dictionary<string, string> opt)
+        {
+            string db = Path.Combine(_runDir, "catalog-evidence.db");
+            int rows = Int(Opt(opt, "rows", "300000"));
+            if (File.Exists(db)) TryDelete(db);
+            TryDelete(db + "-wal");
+            TryDelete(db + "-shm");
+            using (var fresh = Open(db)) CreateBaseSchema(fresh);
+            Load(new Dictionary<string, string>(opt) { ["db"] = db, ["rows"] = rows.ToString(CultureInfo.InvariantCulture) });
+            BuildIndexesAndFts(db);
+
+            using (var c = Open(db))
+            {
+                Exec(c, "ANALYZE");
+                var result = new Dictionary<string, object>
+                {
+                    ["scale_rows"] = rows,
+                    ["scale_note"] = "EXPLAIN plans were captured at sample scale " + rows +
+                                     "; the 3M plans were not re-run. Plan shape may differ at 3M.",
+                    ["provider"] = typeof(SqliteConnection).Assembly.FullName,
+                    ["sqlite_version"] = Text(c, "SELECT sqlite_version()")
+                };
+
+                int pid = 12345;
+                string partNorm = Normalize(PartKey(pid));
+                string prefix = partNorm.Substring(0, Math.Min(8, partNorm.Length));
+                string token = partNorm.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                string substring = partNorm.Length >= 6 ? partNorm.Substring(2, 4) : partNorm;
+                string fkey = FilenameKey(FileName(777));
+                string fprefix = fkey.Substring(0, Math.Min(14, fkey.Length));
+                string mfr = Normalize(ManufacturerName((pid % ManufacturerCount) + 1));
+
+                var plans = new Dictionary<string, object>();
+                plans["exact_part_number"] = Explain(c,
+                    "SELECT rowid FROM catalog_search WHERE part_key_norm=$p LIMIT 50",
+                    cmd => cmd.Parameters.AddWithValue("$p", partNorm));
+                plans["filename_prefix"] = Explain(c,
+                    "SELECT rowid FROM catalog_search WHERE filename_key>=$f AND filename_key<$g LIMIT 50",
+                    cmd => { cmd.Parameters.AddWithValue("$f", fprefix); cmd.Parameters.AddWithValue("$g", fprefix + "\uFFFF"); });
+                plans["unicode61_fts_token"] = Explain(c,
+                    "SELECT rowid FROM fts_u WHERE fts_u MATCH $q ORDER BY rank LIMIT 50",
+                    cmd => cmd.Parameters.AddWithValue("$q", token));
+                plans["trigram_fts_substring"] = Explain(c,
+                    "SELECT rowid FROM fts_t WHERE fts_t MATCH $q LIMIT 50",
+                    cmd => cmd.Parameters.AddWithValue("$q", EscapeFtsPhrase(substring)));
+                plans["manufacturer_filter"] = Explain(c,
+                    "SELECT rowid FROM catalog_search WHERE manufacturer_norm=$m LIMIT 50",
+                    cmd => cmd.Parameters.AddWithValue("$m", mfr));
+                result["query_plans"] = plans;
+                foreach (var kv in plans)
+                    Console.WriteLine("PLAN " + kv.Key + " " + Json.Serialize(kv.Value));
+
+                // Ensure the CJK cases have indexed data (the synthetic profile is Vietnamese-only).
+                Exec(c, @"INSERT OR REPLACE INTO catalog_search
+                    (rowid,catalog_record_id,version_id,product_id,artifact_id,part_key,part_key_norm,filename,filename_key,
+                     manufacturer_name,manufacturer_norm,title,title_norm,validation_level,availability,download_capable,is_withdrawn,updated_at)
+                    VALUES(9000002,'cjk:1',9000002,9000002,1,'CJK-TEST','cjk-test','CJK.edz','@edz-file:cjk.edz',
+                     'Synthetic','synthetic','電動機 test','電動機 test','SOURCE_ORIGINAL','AVAILABLE',1,0,'2026-12-12')");
+
+                // 1-, 2- and 3-character substring queries (Unicode characters, Vietnamese and CJK).
+                var shortTests = new List<Dictionary<string, object>>();
+                var cases = new[]
+                {
+                    new { id = "vi_1char", input = "đ" },
+                    new { id = "vi_2char", input = "Độ" },
+                    new { id = "vi_3char", input = "Độn" },
+                    new { id = "cjk_1char", input = "電" },
+                    new { id = "cjk_2char", input = "電動" },
+                    new { id = "cjk_3char", input = "電動機" }
+                };
+                foreach (var t in cases)
+                {
+                    string normalized = Normalize(t.input);
+                    long hits = Count(c, "SELECT count(*) FROM fts_t WHERE fts_t MATCH $q",
+                        ("$q", EscapeFtsPhrase(normalized)));
+                    shortTests.Add(new Dictionary<string, object>
+                    {
+                        ["id"] = t.id,
+                        ["input"] = t.input,
+                        ["normalized"] = normalized,
+                        ["unicode_chars"] = normalized.Length,
+                        ["trigram_hits"] = hits,
+                        ["supported_by_trigram"] = hits > 0
+                    });
+                }
+                // Measured fallback for a 2-character term: contains scan.
+                var likeSw = Stopwatch.StartNew();
+                long likeHits = Count(c, "SELECT count(*) FROM catalog_search WHERE title_norm LIKE $q",
+                    ("$q", "%" + Normalize("Độ") + "%"));
+                likeSw.Stop();
+                shortTests.Add(new Dictionary<string, object>
+                {
+                    ["id"] = "fallback_2char_contains",
+                    ["sql"] = "SELECT count(*) FROM catalog_search WHERE title_norm LIKE '%do%'",
+                    ["hits"] = likeHits,
+                    ["ms"] = Math.Round(likeSw.Elapsed.TotalMilliseconds, 3),
+                    ["note"] = "full scan fallback; not accelerated by trigram"
+                });
+                result["short_substring"] = shortTests;
+                foreach (var t in shortTests) Console.WriteLine("SHORT " + Json.Serialize(t));
+
+                // Valid punctuation/quoted input through parameter binding + phrase escaping.
+                string punctPart = "ABC-123/XY_9.8 \"quoted\" (test)";
+                Exec(c, @"INSERT OR REPLACE INTO catalog_search
+                    (rowid,catalog_record_id,version_id,product_id,artifact_id,part_key,part_key_norm,filename,filename_key,
+                     manufacturer_name,manufacturer_norm,title,title_norm,validation_level,availability,download_capable,is_withdrawn,updated_at)
+                    VALUES(9000001,'punct:1',9000001,9000001,1,$pk,$pkn,$fn,$fk,$mn,$mnn,$t,$tn,'SOURCE_ORIGINAL','AVAILABLE',1,0,'2026-12-12')",
+                    ("$pk", punctPart), ("$pkn", Normalize(punctPart)),
+                    ("$fn", "Punct (test) [1].edz"), ("$fk", FilenameKey("Punct (test) [1].edz")),
+                    ("$mn", "Hãng Thử Nghiệm"), ("$mnn", Normalize("Hãng Thử Nghiệm")),
+                    ("$t", "Tiêu đề có \"nháy\" (và dấu)" ), ("$tn", Normalize("Tiêu đề có \"nháy\" (và dấu)")));
+                long punctHits = Count(c, "SELECT count(*) FROM fts_u WHERE fts_u MATCH $q",
+                    ("$q", EscapeFtsPhrase(punctPart)));
+                result["punctuation_valid_case"] = new Dictionary<string, object>
+                {
+                    ["input"] = punctPart,
+                    ["escaped"] = EscapeFtsPhrase(punctPart),
+                    ["hits"] = punctHits,
+                    ["pass"] = punctHits >= 1
+                };
+                Console.WriteLine("PUNCT " + Json.Serialize(result["punctuation_valid_case"]));
+
+                // Rejected operator / injection-style inputs (raw vs escaped), canary intact.
+                Exec(c, "CREATE TABLE IF NOT EXISTS canary(x TEXT)");
+                Exec(c, "DELETE FROM canary");
+                Exec(c, "INSERT INTO canary VALUES('alive')");
+                var rejected = new List<Dictionary<string, object>>();
+                foreach (string raw in new[] { "AND", "\"", "NEAR(", "part_key_norm:secret", "'; DROP TABLE canary; --" })
+                {
+                    var record = new Dictionary<string, object> { ["input"] = raw };
+                    try
+                    {
+                        Count(c, "SELECT count(*) FROM fts_u WHERE fts_u MATCH $q", ("$q", raw));
+                        record["raw_outcome"] = "accepted";
+                    }
+                    catch (Exception ex)
+                    {
+                        record["raw_outcome"] = "rejected: " + ex.GetType().Name + ": " + ex.Message;
+                    }
+                    try
+                    {
+                        Count(c, "SELECT count(*) FROM fts_u WHERE fts_u MATCH $q", ("$q", EscapeFtsPhrase(raw)));
+                        record["escaped_outcome"] = "accepted";
+                    }
+                    catch (Exception ex)
+                    {
+                        record["escaped_outcome"] = "rejected: " + ex.GetType().Name + ": " + ex.Message;
+                    }
+                    record["canary_alive"] = Count(c, "SELECT count(*) FROM canary") == 1;
+                    rejected.Add(record);
+                }
+                result["rejected_inputs"] = rejected;
+                result["canary_alive_all"] = rejected.All(r => (bool)r["canary_alive"]);
+                foreach (var t in rejected) Console.WriteLine("REJECT " + Json.Serialize(t));
+
+                result["not_ready"] = new List<string>
+                {
+                    "FTS query escaping exists only in this test harness; the production Windows client does not implement or verify it. NOT READY for M3.",
+                    "1- and 2-Unicode-character substring search is not accelerated by trigram; only a full-scan fallback was measured.",
+                    "EPLAN add-in native-DLL resolution, x86/x64 loading, initialization/disposal and runtime lifecycle are not tested. M3 integration gate.",
+                    "The Tool has no SQLite provider; no production integration is authorized.",
+                    "3M EXPLAIN plans were not re-captured; plans here are sample-scale evidence."
+                };
+                Results["evidence"] = result;
+            }
+            WriteResults("evidence-results.json");
+            return 0;
+        }
+
+        private static List<Dictionary<string, object>> Explain(SqliteConnection c, string sql, Action<SqliteCommand> bind)
+        {
+            var list = new List<Dictionary<string, object>>();
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = "EXPLAIN QUERY PLAN " + sql;
+                bind(cmd);
+                using (var r = cmd.ExecuteReader())
+                {
+                    while (r.Read())
+                    {
+                        list.Add(new Dictionary<string, object>
+                        {
+                            ["id"] = r.GetValue(0),
+                            ["parent"] = r.GetValue(1),
+                            ["notused"] = r.GetValue(2),
+                            ["detail"] = Convert.ToString(r.GetValue(3), CultureInfo.InvariantCulture)
+                        });
+                    }
+                }
+            }
+            return list;
+        }
+
+        private static string EscapeFtsPhrase(string input)
+        {
+            return "\"" + (input ?? String.Empty).Replace("\"", "\"\"") + "\"";
+        }
+
+        private static long Count(SqliteConnection c, string sql, params (string, object)[] args)
+        {
+            return Convert.ToInt64(Scalar(c, sql, args), CultureInfo.InvariantCulture);
         }
 
         // ================================================================== query
@@ -1031,6 +1238,16 @@ namespace Oumijia.CatalogBenchmark
         private static void Exec(SqliteConnection c, string sql)
         {
             using (var cmd = c.CreateCommand()) { cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
+        }
+
+        private static void Exec(SqliteConnection c, string sql, params (string, object)[] args)
+        {
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = sql;
+                foreach (var a in args) cmd.Parameters.AddWithValue(a.Item1, a.Item2 ?? DBNull.Value);
+                cmd.ExecuteNonQuery();
+            }
         }
 
         private static bool TryExec(SqliteConnection c, string sql)
