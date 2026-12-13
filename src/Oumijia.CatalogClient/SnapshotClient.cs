@@ -274,6 +274,8 @@ namespace Oumijia.CatalogClient
             if (!root.TryGetValue("shards", out rawShards) || !(rawShards is object[]))
                 throw new CatalogException("MANIFEST_INVALID", "shards must be an array.");
             object[] shardValues = (object[])rawShards;
+            if (shardValues.Length == 0)
+                throw new CatalogException("MANIFEST_INVALID", "Snapshot manifest must contain at least one shard.");
             if (shardValues.Length > MaxShardCount)
                 throw new CatalogException("MANIFEST_INVALID", "shards exceeds the 2,048 descriptor candidate limit.");
             if (scanner.ShardPropertySets.Count != shardValues.Length)
@@ -296,8 +298,8 @@ namespace Oumijia.CatalogClient
                 long size = Integer(shard, "size_bytes", 0, MaxSafeJsonInteger);
                 long rows = Integer(shard, "row_count", 0, MaxSafeJsonInteger);
                 string codec = RequiredString(shard, "codec", 32);
-                if (codec != "zip-deflate" && codec != "deflate")
-                    throw new CatalogException("CODEC_UNSUPPORTED", "Only zip-deflate is the wire candidate; raw deflate is legacy/test-only.");
+                if (codec != "zip-deflate")
+                    throw new CatalogException("CODEC_UNSUPPORTED", "Only zip-deflate is accepted by the snapshot wire manifest.");
                 string payloadRef = RequiredString(shard, "payload_ref", 512);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(payloadRef, "^[A-Za-z0-9._~:/-]{1,512}$") ||
                     System.Text.RegularExpressions.Regex.IsMatch(payloadRef, "^[0-9]+$") ||
@@ -306,6 +308,8 @@ namespace Oumijia.CatalogClient
 
                 try { sumRows = checked(sumRows + rows); sumBytes = checked(sumBytes + size); }
                 catch (OverflowException) { throw new CatalogException("MANIFEST_INVALID", "Shard totals exceed Int64 bounds."); }
+                if (sumRows > MaxSafeJsonInteger || sumBytes > MaxSafeJsonInteger)
+                    throw new CatalogException("MANIFEST_INVALID", "Shard totals exceed the cross-language safe-integer range.");
                 shards.Add(new SnapshotShard { Number = (int)number, Sha256 = sha, SizeBytes = size, RowCount = rows, Codec = codec, PayloadRef = payloadRef });
             }
 
@@ -808,7 +812,6 @@ namespace Oumijia.CatalogClient
             {
                 ["zip-deflate"] = new ZipShardCodec(),
                 ["zip"] = new ZipShardCodec(),
-                ["deflate"] = new DeflateShardCodec(),
                 ["zstd"] = new ZstdShardCodec()
             };
         }

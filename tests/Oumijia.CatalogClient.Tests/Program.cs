@@ -286,6 +286,26 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P21", "numeric-only payload_ref rejected as non-opaque", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(numericPayloadRef)), ManifestParseError(Utf8(numericPayloadRef)) == "MANIFEST_INVALID");
 
+            byte[] emptyManifest = BuildManifest(Array.Empty<int>(), Array.Empty<string>(), Array.Empty<long>(), "1.0.0.0", "3");
+            Check("S-P22", "empty snapshot manifest rejected", "MANIFEST_INVALID",
+                ManifestParseError(emptyManifest), ManifestParseError(emptyManifest) == "MANIFEST_INVALID");
+
+            string rowTotalsBase = Encoding.UTF8.GetString(BuildManifest(new[] { 1, 1 },
+                new[] { new string('a', 64), new string('b', 64) }, new long[] { 120, 120 }, "1.0.0.0", "3"));
+            string unsafeRowTotals = rowTotalsBase.Replace("\"row_count\":1", "\"row_count\":9007199254740991")
+                .Replace("\"record_count\":2", "\"record_count\":9007199254740991");
+            Check("S-P23", "aggregate row count above JavaScript safe-integer range rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(unsafeRowTotals)), ManifestParseError(Utf8(unsafeRowTotals)) == "MANIFEST_INVALID");
+
+            string byteTotalsBase = Encoding.UTF8.GetString(BuildManifest(new[] { 1, 1 },
+                new[] { new string('a', 64), new string('b', 64) }, new long[] { 120, 120 }, "1.0.0.0", "3"));
+            string unsafeByteTotals = byteTotalsBase.Replace("\"size_bytes\":120", "\"size_bytes\":9007199254740991")
+                .Replace("\"total_bytes\":240", "\"total_bytes\":9007199254740991");
+            Check("S-P24", "aggregate payload bytes above JavaScript safe-integer range rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(unsafeByteTotals)), ManifestParseError(Utf8(unsafeByteTotals)) == "MANIFEST_INVALID");
+
+
+
             string nested = valid.Replace(",\"shards\":[", ",\"unexpected\":" + new string('[', 40) + "0" + new string(']', 40) + ",\"shards\":[");
             Check("S-P14", "excessive JSON nesting rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(nested)), ManifestParseError(Utf8(nested)) == "MANIFEST_INVALID");
@@ -500,19 +520,24 @@ namespace Oumijia.CatalogClient.Tests
                 overlap.ErrorCode + " rows=" + CountActive(active17),
                 overlap.ErrorCode == "SHARD_BOUNDARY_OVERLAP" && CountActive(active17) == 1);
 
-            // S-18 legacy raw-deflate codec remains accepted explicitly.
-            string active18 = NewActiveDb("active-legacy-deflate.db");
+            // S-18 legacy raw-deflate extraction remains an internal codec test only; it is not a valid wire codec.
+            string rawPath18 = Path.Combine(_work, "legacy-raw-deflate.payload");
+            string extractedPath18 = Path.Combine(_work, "legacy-raw-deflate.sqlite");
             long r18; string h18; long z18;
             byte[] zip18 = MakeShardDb(0, 0, 3, out r18, out h18, out z18);
             byte[] raw18 = UnzipSingle(zip18);
             byte[] def18 = Deflate(raw18);
-            mock.SnapshotShards[SnapshotPayloadRef(0)] = def18;
-            byte[] manifest18 = BuildManifest(new[] { (int)r18 }, new[] { MockWorker.Sha256Hex(def18) },
-                new[] { (long)def18.Length }, "1.0.0.0", "3", codec: "deflate");
-            SnapshotApplyResult legacy = ApplySnapshot(mock, manifest18, "1.0.0.0", active18);
-            using (var p18 = new SqliteCatalogProvider(active18))
-                Check("S-18", "legacy raw deflate codec accepted", "applied + 3 rows",
-                    legacy.Applied + " rows=" + p18.Count(), legacy.Applied && p18.Count() == 3);
+            File.WriteAllBytes(rawPath18, def18);
+            new DeflateShardCodec().Extract(rawPath18, extractedPath18);
+            long legacyRows18;
+            using (var c18 = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = extractedPath18, Mode = SqliteOpenMode.ReadOnly }.ToString()))
+            {
+                c18.Open();
+                legacyRows18 = Convert.ToInt64(Scalar(c18, "SELECT count(*) FROM catalog_records"));
+            }
+            Check("S-18", "legacy raw-deflate helper remains available internally but is not a wire codec",
+                "3 rows extracted", legacyRows18, legacyRows18 == 3);
 
             // S-20 ZIP entry must match the shard number from the manifest.
             string active20 = NewActiveDb("active-zip-entry-name.db");

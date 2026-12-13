@@ -86,14 +86,14 @@ Implementation status: **implemented** in `SqliteCatalogProvider.BaseSchema`; th
 - **`payload_ref`:** opaque API path/id; never an R2 key, signed URL or numeric-only sequence token. Windows and Cloudflare parser candidates reject numeric-only values.
 - **Strings:** opaque IDs are not normalized; no HTML escaping; duplicate keys and unknown properties are rejected by the final parser.
 
-Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies the trusted SHA-256 over exact bytes before strict UTF-8 decoding or parsing. It rejects duplicate (including Unicode-escaped equivalent), unknown and missing properties; enforces exact field types, integer-only canonical numbers, fixed property order, compact JSON, UTC-second timestamps, total sums, schema version 3, and provisional 2 MiB / 2,048-shard limits. The parser implementation and tests remain isolated from Tool runtime and installer. Twenty-one parser regression cases (S-P01..S-P21) now cover duplicate/escaped duplicate keys, unknown/missing properties, wrong types, fractional/exponent/unsafe integers, timestamp, trailing JSON, property order, nesting, invalid UTF-8, exact-byte digest, size/schema/shard limits and numeric-only payload_ref. Snapshot bootstrap also includes S-20 for ZIP entry-name mismatch. The Windows/net48 build/test run remains pending; no new PASS is claimed.
+Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies the trusted SHA-256 over exact bytes before strict UTF-8 decoding or parsing. It rejects duplicate (including Unicode-escaped equivalent), unknown and missing properties; enforces exact field types, integer-only canonical numbers, fixed property order, compact JSON, UTC-second timestamps, total sums, schema version 3, and provisional 2 MiB / 2,048-shard limits. The parser implementation and tests remain isolated from Tool runtime and installer. Twenty-four parser regression cases (S-P01..S-P24) now cover duplicate/escaped duplicate keys, unknown/missing properties, wrong types, fractional/exponent/unsafe numbers and unsafe aggregate totals, empty manifest, bad timestamps, trailing JSON, property order, nesting, invalid UTF-8, exact-byte digest, size/schema/shard limits and numeric-only payload_ref. Snapshot bootstrap also includes S-20 for ZIP entry-name mismatch. The Windows/net48 build/test run remains pending; no new PASS is claimed.
 
 ## 4. Container: ZIP/deflate
 
 - **Canonical first-integration container: ZIP archive**, exactly one entry named `shard-{number:D5}.sqlite`.
 - **Compression method: Deflate (8)**; no encryption; no directory entries; UTF-8/ASCII names; ZIP64 allowed.
 - The manifest `sha256`/`size_bytes` are over the ZIP bytes; `row_count` is over the SQLite DB inside.
-- **Raw deflate** (`codec="deflate"`) is accepted only as an explicit legacy/test value, not the default.
+- Raw deflate remains only a direct internal codec regression helper; it is not accepted by the strict snapshot wire parser. The only wire codec candidate is `zip-deflate`.
 - **Zstandard remains disabled** (`ZSTD_CODEC_NOT_VERIFIED`). `.sqlite.zst` is not assumed usable. Deflate is available through the .NET Framework built-in `System.IO.Compression`.
 - Implementation: `ZipShardCodec` validates the local header (signature, no encryption flag, method 8), exactly one entry, plain `.sqlite` name, then extracts.
 
@@ -148,7 +148,7 @@ Consumed fields (provisional names from the draft): `version_id`, `idempotency_k
 
 - Manifest schema version: 3 only.
 - Maximum manifest bytes: 2 MiB; maximum shard descriptors: 2,048 (provisional defensive limits, not frozen capacity commitments).
-- JSON nesting depth: 32 maximum; UTF-8 is decoded strictly and a BOM is rejected. Numeric fields also use the cross-language IEEE-754 safe-integer ceiling `9007199254740991` to match TypeScript `Number.isSafeInteger`.
+- JSON nesting depth: 32 maximum; UTF-8 is decoded strictly and a BOM is rejected. Numeric fields also use the cross-language IEEE-754 safe-integer ceiling `9007199254740991` to match TypeScript `Number.isSafeInteger`. Aggregate `record_count` and `total_bytes` sums are checked against the same ceiling after each shard is accumulated.
 - The external manifest digest is verified before parsing; the parser never hashes a reserialized representation.
 - Wire codec candidate is `zip-deflate` (ZIP method 8, one `shard-NNNNN.sqlite` entry). Raw `deflate` remains available only to the legacy/test path and is not the first-integration wire value.
 
