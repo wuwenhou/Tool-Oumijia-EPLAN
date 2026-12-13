@@ -70,7 +70,8 @@ namespace Oumijia.CatalogClient
     public sealed class DownloadAuthorization
     {
         public string AuthorizationId { get; set; }
-        public DateTime ExpiresAtUtc { get; set; }
+        public DateTime ReservationExpiresAtUtc { get; set; }
+        public DateTime DownloadUrlExpiresAtUtc { get; set; }
         public string DownloadUrl { get; set; }       // bearer secret; memory only
         public string ExpectedSha256 { get; set; }
         public long ExpectedSizeBytes { get; set; }
@@ -139,7 +140,8 @@ namespace Oumijia.CatalogClient
             return new DownloadAuthorization
             {
                 AuthorizationId = Str(response, "authorization_id"),
-                ExpiresAtUtc = Date(response, "expires_at"),
+                ReservationExpiresAtUtc = Date(response, "expires_at"),
+                DownloadUrlExpiresAtUtc = Date(response, "url_expires_at"),
                 DownloadUrl = Str(response, "download_url"),
                 ExpectedSha256 = Str(response, "expected_sha256"),
                 ExpectedSizeBytes = Long(response, "expected_size_bytes"),
@@ -165,8 +167,24 @@ namespace Oumijia.CatalogClient
                 {
                     string text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     if (!response.IsSuccessStatusCode)
-                        throw new CatalogException("WORKER_ERROR",
+                    {
+                        string errorCode = "WORKER_ERROR";
+                        try
+                        {
+                            var errorBody = serializer.DeserializeObject(text) as Dictionary<string, object>;
+                            object rawError;
+                            if (errorBody != null && errorBody.TryGetValue("error", out rawError))
+                            {
+                                var error = rawError as Dictionary<string, object>;
+                                object rawCode;
+                                if (error != null && error.TryGetValue("code", out rawCode) && rawCode != null)
+                                    errorCode = Convert.ToString(rawCode, CultureInfo.InvariantCulture);
+                            }
+                        }
+                        catch { }
+                        throw new CatalogException(errorCode,
                             "Worker returned HTTP " + (int)response.StatusCode + " (" + response.ReasonPhrase + ").");
+                    }
                     var parsed = serializer.DeserializeObject(text) as Dictionary<string, object>;
                     return parsed ?? new Dictionary<string, object>();
                 }
@@ -227,9 +245,23 @@ namespace Oumijia.CatalogClient
             while (true)
             {
                 attempts++;
-                if (authorization.ExpiresAtUtc != DateTime.MinValue && authorization.ExpiresAtUtc <= DateTime.UtcNow && refresh != null)
+                DateTime now = DateTime.UtcNow;
+                if (authorization.ReservationExpiresAtUtc == DateTime.MinValue)
+                    throw new CatalogException("RESERVATION_EXPIRY_MISSING", "Reservation expiry is missing.");
+                if (authorization.ReservationExpiresAtUtc <= now)
                 {
-                    authorization = refresh();
+                    TryDelete(part);
+                    throw new CatalogException("RESERVATION_EXPIRED", "The download reservation has expired; a new authorization is required.");
+                }
+                if (authorization.DownloadUrlExpiresAtUtc == DateTime.MinValue)
+                    throw new CatalogException("DOWNLOAD_URL_EXPIRY_MISSING", "Signed URL expiry is missing.");
+                if (authorization.DownloadUrlExpiresAtUtc >= authorization.ReservationExpiresAtUtc)
+                    throw new CatalogException("DOWNLOAD_URL_TTL_INVALID", "Signed URL lifetime must be shorter than reservation lifetime.");
+                if (authorization.DownloadUrlExpiresAtUtc <= now)
+                {
+                    if (refresh == null || attempts >= _options.MaxAttempts)
+                        throw new CatalogException("DOWNLOAD_URL_EXPIRED", "The signed URL has expired and cannot be renewed under the current reservation.");
+                    authorization = RefreshUnderSameReservation(authorization, refresh);
                     continue;
                 }
                 Uri uri = CatalogUrlPolicy.Validate(authorization.DownloadUrl, _options.AllowedHosts, _options.AllowLoopbackHttp);
@@ -279,14 +311,17 @@ namespace Oumijia.CatalogClient
                     var http = ex.Response as HttpWebResponse;
                     int status = http == null ? 0 : (int)http.StatusCode;
                     if (http != null) http.Dispose();
-                    if ((status == 403 || status == 404 || status == 410) && refresh != null && attempts < _options.MaxAttempts)
-                    {
-                        authorization = refresh();
-                        continue;
-                    }
+                    // HTTP status alone cannot distinguish an expired signed URL from
+                    // revoked access, a missing object, or an expired reservation.
+                    // Do not renew on generic 403/404/410; reservation state is independent.
                     throw new CatalogException("DOWNLOAD_FAILED", "Download failed (" + (status == 0 ? ex.Status.ToString() : "HTTP " + status) + ").");
                 }
 
+                if (authorization.ReservationExpiresAtUtc <= DateTime.UtcNow)
+                {
+                    TryDelete(part);
+                    throw new CatalogException("RESERVATION_EXPIRED", "The download reservation expired before the transfer completed.");
+                }
                 long actualSize = new FileInfo(part).Length;
                 if (actualSize != authorization.ExpectedSizeBytes)
                 {
@@ -304,6 +339,32 @@ namespace Oumijia.CatalogClient
                 File.Move(part, final);
                 return new R2DownloadResult { FinalPath = final, Sha256 = hash, SizeBytes = actualSize, Attempts = attempts, ResumedFrom = resumedFrom };
             }
+        }
+
+        private static DownloadAuthorization RefreshUnderSameReservation(
+            DownloadAuthorization current, Func<DownloadAuthorization> refresh)
+        {
+            DownloadAuthorization renewed = refresh();
+            DateTime now = DateTime.UtcNow;
+            if (renewed == null)
+                throw new CatalogException("DOWNLOAD_RENEWAL_INVALID", "The URL renewal response is missing.");
+            if (String.IsNullOrEmpty(current.AuthorizationId) ||
+                !String.Equals(current.AuthorizationId, renewed.AuthorizationId, StringComparison.Ordinal) ||
+                !String.Equals(current.IdempotencyKey, renewed.IdempotencyKey, StringComparison.Ordinal) ||
+                !String.Equals(current.ExpectedSha256, renewed.ExpectedSha256, StringComparison.OrdinalIgnoreCase) ||
+                current.ExpectedSizeBytes != renewed.ExpectedSizeBytes)
+                throw new CatalogException("DOWNLOAD_RENEWAL_SCOPE_MISMATCH", "URL renewal changed the original download authorization.");
+            if (renewed.ReservationExpiresAtUtc == DateTime.MinValue ||
+                renewed.ReservationExpiresAtUtc <= now)
+                throw new CatalogException("RESERVATION_EXPIRED", "The download reservation expired before URL renewal.");
+            if (current.ReservationExpiresAtUtc != DateTime.MinValue &&
+                renewed.ReservationExpiresAtUtc > current.ReservationExpiresAtUtc.AddSeconds(1))
+                throw new CatalogException("DOWNLOAD_RENEWAL_SCOPE_MISMATCH", "URL renewal must not extend the original reservation.");
+            if (renewed.DownloadUrlExpiresAtUtc == DateTime.MinValue ||
+                renewed.DownloadUrlExpiresAtUtc <= now ||
+                renewed.DownloadUrlExpiresAtUtc >= renewed.ReservationExpiresAtUtc)
+                throw new CatalogException("DOWNLOAD_URL_TTL_INVALID", "Renewed URL must be live and expire before the reservation.");
+            return renewed;
         }
 
         private static string SafeName(string name)

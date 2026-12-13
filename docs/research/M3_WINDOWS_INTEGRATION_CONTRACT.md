@@ -135,11 +135,11 @@ Note: `filename_key_v1` keeps `đ` (it does not map to `d`). Diacritic-insensiti
 
 ## 6. Download DTO consumption
 
-Consumed fields (provisional names from the draft): `version_id`, `idempotency_key`, `authorization_id`, `download_url`, `expected_sha256`, `expected_size_bytes`, `required_headers`, `expires_at`, bearer `session_token`; activation inputs `license_key`, `device_id`, `client_version`.
+Consumed fields (provisional names from the draft): `version_id`, `idempotency_key`, `authorization_id`, `download_url`, `expected_sha256`, `expected_size_bytes`, `required_headers`, reservation `expires_at`, signed-URL `url_expires_at`, bearer `session_token`; activation inputs `license_key`, `device_id`, `client_version`.
 
 - **URL is memory-only.** It is never written to SQLite, history, logs, telemetry, crash reports or UI. `Redaction.RedactUrl` keeps scheme/host/path; exceptions never include it.
 - **Persistent opaque IDs:** `version_id`, `authorization_id`, `reservation_id` may be stored as opaque strings; the signed URL may not. Session token is DPAPI-stored; License Key is transient and never stored.
-- **Expiry:** A fresh signed URL may be requested under the same reservation only when the URL itself is explicitly expired and the reservation remains `RESERVED`; the new URL TTL must be shorter than the reservation's remaining lifetime. Do not treat generic HTTP `403`/`404` as refresh signals. `410 RESERVATION_EXPIRED` is terminal: do not retry the old reservation; request a new authorization using a new `Idempotency-Key`.
+- **Expiry:** The client models two independent timestamps: reservation `expires_at` and signed-URL `url_expires_at`. It renews only when `url_expires_at` has elapsed while the reservation remains `RESERVED`; renewal must retain the same authorization/idempotency identity and must not extend reservation expiry. The renewed URL TTL must remain shorter than the reservation's remaining lifetime. Generic R2 HTTP `403`/`404`/`410` do not by themselves trigger renewal. `410 RESERVATION_EXPIRED` is terminal: do not retry the old reservation; request a new authorization using a new `Idempotency-Key`.
 - **URL policy:** HTTPS only (loopback HTTP in tests), exact host allow-list, no userinfo/fragment, redirects blocked by default, no cross-origin credential forwarding.
 - **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
 - **Not ready:** The exact URL-expiry signal/error code (distinct from reservation expiry), field names, URL type (SigV4 vs opaque), TTL, host list and required headers need Backend/Cloudflare approval (IA-11). Until then, the client must not infer refreshability from status code alone.

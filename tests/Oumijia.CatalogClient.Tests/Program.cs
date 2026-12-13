@@ -604,9 +604,14 @@ namespace Oumijia.CatalogClient.Tests
                 Check("D-04", "download request uses opaque version_id only",
                     "version_id present, no sha/telegram", mock.LastAuthorizationBody,
                     mock.LastAuthorizationBody.Contains(mock.VersionId) && !mock.LastAuthorizationBody.Contains("sha256") && !mock.LastAuthorizationBody.Contains("telegram"));
-                Check("D-05", "authorization DTO carries expected size/sha and short URL",
-                    "fields present", "sha=" + (auth.ExpectedSha256 == mock.EdzSha) + " size=" + (auth.ExpectedSizeBytes == mock.EdzBytes.Length) + " url=" + (auth.DownloadUrl != null),
-                    auth.ExpectedSha256 == mock.EdzSha && auth.ExpectedSizeBytes == mock.EdzBytes.Length && auth.DownloadUrl != null && auth.AuthorizationId.Length > 0);
+                Check("D-05", "authorization DTO carries separate reservation/URL expiries, size/sha and short URL",
+                    "fields present", "sha=" + (auth.ExpectedSha256 == mock.EdzSha) + " size=" + (auth.ExpectedSizeBytes == mock.EdzBytes.Length) +
+                    " reservationExpiry=" + (auth.ReservationExpiresAtUtc > DateTime.UtcNow) +
+                    " urlExpiry=" + (auth.DownloadUrlExpiresAtUtc > DateTime.UtcNow && auth.DownloadUrlExpiresAtUtc < auth.ReservationExpiresAtUtc) +
+                    " url=" + (auth.DownloadUrl != null),
+                    auth.ExpectedSha256 == mock.EdzSha && auth.ExpectedSizeBytes == mock.EdzBytes.Length && auth.DownloadUrl != null &&
+                    auth.AuthorizationId.Length > 0 && auth.ReservationExpiresAtUtc > DateTime.UtcNow &&
+                    auth.DownloadUrlExpiresAtUtc > DateTime.UtcNow && auth.DownloadUrlExpiresAtUtc < auth.ReservationExpiresAtUtc);
             }
 
             var allowed = new[] { "127.0.0.1" };
@@ -638,10 +643,11 @@ namespace Oumijia.CatalogClient.Tests
             catch (Exception ex) { sizeError = ex; }
             Check("D-08", "size mismatch rejected", "DOWNLOAD_SIZE_MISMATCH", ErrorCode(sizeError), ErrorCode(sizeError) == "DOWNLOAD_SIZE_MISMATCH");
 
-            // D-09 expired URL -> refresh under the same reservation.
-            mock.DownloadScript.Clear(); mock.DownloadScript.Enqueue("expire");
+            // D-09 local URL expiry is distinct from reservation expiry.
+            mock.DownloadScript.Clear();
             DownloadAuthorization expired = Auth(mock);
             DownloadAuthorization first = expired;
+            expired.DownloadUrlExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
             int refreshes = 0;
             Func<DownloadAuthorization> refresh = () =>
             {
@@ -649,12 +655,67 @@ namespace Oumijia.CatalogClient.Tests
                 DownloadAuthorization fresh = Auth(mock);
                 fresh.AuthorizationId = first.AuthorizationId;
                 fresh.IdempotencyKey = first.IdempotencyKey;
+                fresh.ReservationExpiresAtUtc = first.ReservationExpiresAtUtc;
                 return fresh;
             };
             R2DownloadResult retried = downloader.DownloadAsync(expired, folder, "retry.edz", null, refresh, CancellationToken.None).GetAwaiter().GetResult();
-            Check("D-09", "expired URL refreshed under the same reservation",
-                "attempts=2, same authorization id", "attempts=" + retried.Attempts + " refreshes=" + refreshes,
-                retried.Attempts == 2 && refreshes == 1 && retried.Sha256 == mock.EdzSha);
+            Check("D-09", "expired URL refreshed only while same reservation remains live",
+                "attempts=2, same authorization/idempotency key", "attempts=" + retried.Attempts + " refreshes=" + refreshes,
+                retried.Attempts == 2 && refreshes == 1 && retried.Sha256 == mock.EdzSha &&
+                mock.LastIdempotencyKey == first.IdempotencyKey);
+
+            // D-16 generic R2 HTTP statuses must never trigger URL refresh.
+            foreach (var failure in new[] { Tuple.Create("forbidden", 403), Tuple.Create("notfound", 404), Tuple.Create("gone", 410) })
+            {
+                mock.DownloadScript.Clear();
+                mock.DownloadScript.Enqueue(failure.Item1);
+                DownloadAuthorization current = Auth(mock);
+                int beforeR2 = mock.R2Requests;
+                int invalidRefreshes = 0;
+                Exception downloadError = null;
+                try
+                {
+                    downloader.DownloadAsync(current, folder, "http-" + failure.Item2 + ".edz", null, () =>
+                    {
+                        invalidRefreshes++;
+                        return Auth(mock);
+                    }, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { downloadError = ex; }
+                Check("D-16-" + failure.Item2, "generic HTTP " + failure.Item2 + " does not renew URL",
+                    "DOWNLOAD_FAILED, refreshes=0", ErrorCode(downloadError) + ", refreshes=" + invalidRefreshes,
+                    ErrorCode(downloadError) == "DOWNLOAD_FAILED" && invalidRefreshes == 0 && mock.R2Requests == beforeR2 + 1);
+            }
+
+            // D-17 reservation expiry is terminal and cannot trigger URL renewal.
+            DownloadAuthorization terminal = Auth(mock);
+            terminal.ReservationExpiresAtUtc = DateTime.UtcNow.AddMinutes(-1);
+            terminal.DownloadUrlExpiresAtUtc = DateTime.UtcNow.AddMinutes(-2);
+            int terminalRefreshes = 0;
+            int terminalR2Before = mock.R2Requests;
+            Exception reservationExpired = null;
+            try
+            {
+                downloader.DownloadAsync(terminal, folder, "reservation-expired.edz", null, () =>
+                {
+                    terminalRefreshes++;
+                    return Auth(mock);
+                }, CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { reservationExpired = ex; }
+            Check("D-17", "expired reservation is terminal; no URL renewal or R2 request",
+                "RESERVATION_EXPIRED, refreshes=0, no R2 request",
+                ErrorCode(reservationExpired) + ", refreshes=" + terminalRefreshes,
+                ErrorCode(reservationExpired) == "RESERVATION_EXPIRED" && terminalRefreshes == 0 && mock.R2Requests == terminalR2Before);
+
+            // D-18 Worker 410 RESERVATION_EXPIRED must remain a terminal, typed error.
+            mock.RejectAuthorizeAsReservationExpired = true;
+            Exception workerExpired = null;
+            try { Auth(mock); }
+            catch (Exception ex) { workerExpired = ex; }
+            finally { mock.RejectAuthorizeAsReservationExpired = false; }
+            Check("D-18", "Worker 410 RESERVATION_EXPIRED is surfaced as a terminal error code",
+                "RESERVATION_EXPIRED", ErrorCode(workerExpired), ErrorCode(workerExpired) == "RESERVATION_EXPIRED");
 
             // D-10 redirect blocked.
             mock.DownloadScript.Clear(); mock.DownloadScript.Enqueue("redirect");

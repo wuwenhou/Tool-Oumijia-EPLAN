@@ -36,6 +36,7 @@ namespace Oumijia.CatalogClient.Tests
         public string LastIdempotencyKey;
         public string LastActivationBody;
         public string LastAuthorizationBody;
+        public bool RejectAuthorizeAsReservationExpired;
 
         public byte[] SnapshotManifestBytes;
         public Dictionary<string, byte[]> SnapshotShards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -99,13 +100,26 @@ namespace Oumijia.CatalogClient.Tests
                     WriteJson(context, 401, new Dictionary<string, object> { ["error"] = "invalid_session" });
                     return;
                 }
+                if (RejectAuthorizeAsReservationExpired)
+                {
+                    WriteJson(context, 410, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object>
+                        {
+                            ["code"] = "RESERVATION_EXPIRED",
+                            ["message"] = "reservation expired"
+                        }
+                    });
+                    return;
+                }
                 var parsed = (Dictionary<string, object>)_json.DeserializeObject(body);
                 LastIdempotencyKey = Convert.ToString(parsed["idempotency_key"]);
                 LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
                 WriteJson(context, 200, new Dictionary<string, object>
                 {
                     ["authorization_id"] = "auth-opaque-1",
-                    ["expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
+                    ["expires_at"] = DateTime.UtcNow.AddMinutes(15).ToString("o"),
+                    ["url_expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
                     ["download_url"] = LastDownloadUrl,
                     ["expected_sha256"] = EdzSha,
                     ["expected_size_bytes"] = EdzBytes.Length,
@@ -125,9 +139,21 @@ namespace Oumijia.CatalogClient.Tests
                     context.Response.Close();
                     return;
                 }
-                if (behavior == "expire")
+                if (behavior == "expire" || behavior == "gone")
                 {
                     context.Response.StatusCode = 410;
+                    context.Response.Close();
+                    return;
+                }
+                if (behavior == "forbidden")
+                {
+                    context.Response.StatusCode = 403;
+                    context.Response.Close();
+                    return;
+                }
+                if (behavior == "notfound")
+                {
+                    context.Response.StatusCode = 404;
                     context.Response.Close();
                     return;
                 }
