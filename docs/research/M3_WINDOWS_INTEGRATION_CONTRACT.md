@@ -86,7 +86,7 @@ Implementation status: **implemented** in `SqliteCatalogProvider.BaseSchema`; th
 - **`payload_ref`:** opaque API path/id; never an R2 key or signed URL.
 - **Strings:** opaque IDs are not normalized; no HTML escaping; duplicate keys and unknown properties are rejected by the final parser.
 
-Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies the trusted SHA-256 over exact bytes before strict UTF-8 decoding or parsing. It rejects duplicate (including Unicode-escaped equivalent), unknown and missing properties; enforces exact field types, integer-only canonical numbers, fixed property order, compact JSON, UTC-second timestamps, total sums, schema version 3, and provisional 2 MiB / 2,048-shard limits. The parser implementation and tests remain isolated from Tool runtime and installer.
+Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies the trusted SHA-256 over exact bytes before strict UTF-8 decoding or parsing. It rejects duplicate (including Unicode-escaped equivalent), unknown and missing properties; enforces exact field types, integer-only canonical numbers, fixed property order, compact JSON, UTC-second timestamps, total sums, schema version 3, and provisional 2 MiB / 2,048-shard limits. The parser implementation and tests remain isolated from Tool runtime and installer. Nineteen new malformed/canonical manifest regression cases were added to the standalone test harness; this commit's full build/test run is still pending, so no new PASS is claimed.
 
 ## 4. Container: ZIP/deflate
 
@@ -169,9 +169,9 @@ No PASS is claimed for NOT RUN items.
 
 ## 8. Open items for Cloudflare/Backend approval
 
-1. Freeze the manifest property template and canonicalization (fixed template vs RFC 8785 JCS); confirm duplicate/unknown key rejection.
-2. Confirm the shard naming, `payload_ref` type and ZIP entry convention.
-3. Confirm ZIP/deflate as the first-integration codec and the R2 key naming; zstd stays disabled.
+1. Backend/Cloudflare must confirm the fixed-template canonical bytes (the Windows parser now rejects duplicate/unknown/missing properties, wrong types, non-integer numbers, bad timestamps, non-canonical order/whitespace and trailing content).
+2. Confirm the exact shard entry name `shard-NNNNN.sqlite`, `payload_ref` type and transport digest binding.
+3. Confirm the wire codec literal `zip-deflate` (ZIP method 8) and R2 key naming; raw `deflate` remains only a legacy/test path, and zstd stays disabled.
 4. Confirm snapshot authentication, paging endpoint and watermark token format.
 5. Confirm download URL type, host allow-list, required headers and TTL.
 6. Confirm session token format/claims and device ID semantics (IA-01/02/04/05/11 remain owner decisions).
@@ -180,6 +180,7 @@ No PASS is claimed for NOT RUN items.
 
 ## 9. Implementation GAPs
 
+- `ZipShardCodec` validates ZIP structure, one entry and Deflate method 8, but exact matching of the entry name to the manifest shard number remains to be closed before DTO freeze.
 - Snapshot parser accepts candidate schema v3, `zip-deflate`, external exact-byte SHA-256 and provisional 2 MiB / 2,048-shard ceilings; these limits and the exact DTO remain subject to Backend/Cloudflare approval.
 - Shard boundary is validated by `record_id` range; the full `(part_key_norm, record_id)` tuple ordering is a local query order, not a shard boundary claim.
 - Download DTO names are provisional; no real Worker/License Server exists.
