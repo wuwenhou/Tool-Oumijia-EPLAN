@@ -106,20 +106,74 @@ namespace Oumijia.CatalogClient
     public interface IShardCodec
     {
         string Name { get; }
-        Stream Decode(Stream input);
+        /// <summary>Extracts the verified payload file into a SQLite database file.</summary>
+        void Extract(string payloadPath, string destinationPath);
     }
 
+    /// <summary>Legacy raw-deflate payload (single stream, no container metadata).</summary>
     public sealed class DeflateShardCodec : IShardCodec
     {
         public string Name { get { return "deflate"; } }
-        public Stream Decode(Stream input) { return new DeflateStream(input, CompressionMode.Decompress); }
+        public void Extract(string payloadPath, string destinationPath)
+        {
+            using (FileStream input = File.OpenRead(payloadPath))
+            using (var deflate = new DeflateStream(input, CompressionMode.Decompress))
+            using (FileStream output = File.Create(destinationPath))
+                deflate.CopyTo(output);
+        }
+    }
+
+    /// <summary>
+    /// Canonical first-integration container: a ZIP archive with exactly one entry named
+    /// <c>shard-NNNNN.sqlite</c>, compression method Deflate (8), no encryption.
+    /// </summary>
+    public sealed class ZipShardCodec : IShardCodec
+    {
+        public string Name { get { return "zip"; } }
+
+        public void Extract(string payloadPath, string destinationPath)
+        {
+            ValidateLocalHeader(payloadPath);
+            using (FileStream input = File.OpenRead(payloadPath))
+            using (var archive = new ZipArchive(input, ZipArchiveMode.Read, true))
+            {
+                if (archive.Entries.Count != 1)
+                    throw new CatalogException("ZIP_ENTRY_COUNT", "Snapshot shard ZIP must contain exactly one entry.");
+                ZipArchiveEntry entry = archive.Entries[0];
+                string name = entry.FullName ?? "";
+                if (name.Length == 0 || name.IndexOfAny(new[] { '/', '\\' }) >= 0 || name == "." || name == "..")
+                    throw new CatalogException("ZIP_ENTRY_UNSAFE", "Snapshot shard ZIP entry name must be a plain file name.");
+                if (!name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase))
+                    throw new CatalogException("ZIP_ENTRY_UNSAFE", "Snapshot shard ZIP entry must end with .sqlite.");
+                using (Stream entryStream = entry.Open())
+                using (FileStream output = File.Create(destinationPath))
+                    entryStream.CopyTo(output);
+            }
+        }
+
+        private static void ValidateLocalHeader(string payloadPath)
+        {
+            byte[] header = new byte[30];
+            using (FileStream input = File.OpenRead(payloadPath))
+            {
+                int read = input.Read(header, 0, header.Length);
+                if (read != header.Length)
+                    throw new CatalogException("ZIP_INVALID", "Snapshot shard is too short to be a ZIP archive.");
+            }
+            if (header[0] != 0x50 || header[1] != 0x4b || header[2] != 0x03 || header[3] != 0x04)
+                throw new CatalogException("ZIP_INVALID", "Snapshot shard is not a ZIP archive.");
+            int flags = header[6] | (header[7] << 8);
+            int method = header[8] | (header[9] << 8);
+            if ((flags & 1) != 0) throw new CatalogException("ZIP_ENCRYPTED", "Encrypted ZIP entries are not accepted.");
+            if (method != 8) throw new CatalogException("ZIP_COMPRESSION_UNSUPPORTED", "Only Deflate (method 8) is accepted.");
+        }
     }
 
     /// <summary>Zstandard is NOT assumed to work in the EPLAN runtime. It stays unverified until M3 gate.</summary>
     public sealed class ZstdShardCodec : IShardCodec
     {
         public string Name { get { return "zstd"; } }
-        public Stream Decode(Stream input)
+        public void Extract(string payloadPath, string destinationPath)
         {
             throw new CatalogException("ZSTD_CODEC_NOT_VERIFIED",
                 "Zstandard shard codec is not verified in the EPLAN runtime; use a supported fallback or complete the M3 codec gate.");
@@ -212,6 +266,7 @@ namespace Oumijia.CatalogClient
                 SqliteCatalogProvider.CreateDatabase(staging, new CatalogProviderOptions(), createFts: false);
 
                 long totalRows = 0;
+                var idRanges = new List<string[]>();
                 foreach (SnapshotShard shard in manifest.Shards.OrderBy(s => s.Number))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -230,12 +285,10 @@ namespace Oumijia.CatalogClient
                         return Result("SHARD_HASH_MISMATCH", "Shard " + shard.Number + " size/SHA-256 mismatch.");
 
                     IShardCodec codec = Codec(options, shard.Codec);
-                    using (FileStream compressed = File.OpenRead(payload))
-                    using (Stream decoded = codec.Decode(compressed))
-                    using (FileStream shardOut = File.Create(shardDb))
-                        decoded.CopyTo(shardOut);
+                    codec.Extract(payload, shardDb);
 
                     long shardRows;
+                    string shardMinId, shardMaxId;
                     try
                     {
                         using (var sc = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -248,6 +301,8 @@ namespace Oumijia.CatalogClient
                             if (Count(sc, "SELECT count(*) FROM sqlite_master WHERE name='catalog_records'") == 0)
                                 return Result("SHARD_SCHEMA_INVALID", "Shard " + shard.Number + " has no catalog_records table.");
                             shardRows = Convert.ToInt64(Scalar(sc, "SELECT count(*) FROM catalog_records"), CultureInfo.InvariantCulture);
+                            shardMinId = Convert.ToString(Scalar(sc, "SELECT min(record_id) FROM catalog_records"));
+                            shardMaxId = Convert.ToString(Scalar(sc, "SELECT max(record_id) FROM catalog_records"));
                         }
                     }
                     catch (Exception ex)
@@ -256,23 +311,44 @@ namespace Oumijia.CatalogClient
                     }
                     if (shardRows != shard.RowCount)
                         return Result("SHARD_ROW_COUNT_MISMATCH", "Shard " + shard.Number + " rows " + shardRows + " != manifest " + shard.RowCount);
+                    if (shardRows > 0) idRanges.Add(new[] { shardMinId, shardMaxId });
 
-                    using (var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = staging, Pooling = true }.ToString()))
+                    try
                     {
-                        c.Open();
-                        Exec(c, "PRAGMA foreign_keys=OFF");
-                        using (var cmd = c.CreateCommand())
+                        using (var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = staging, Pooling = true }.ToString()))
                         {
-                            cmd.CommandText = "ATTACH DATABASE $p AS shard";
-                            cmd.Parameters.AddWithValue("$p", shardDb);
-                            cmd.ExecuteNonQuery();
-                            cmd.CommandText = "INSERT INTO catalog_records (" + SnapshotColumns + ") SELECT " + SnapshotColumns + " FROM shard.catalog_records";
-                            cmd.ExecuteNonQuery();
-                            cmd.CommandText = "DETACH DATABASE shard";
-                            cmd.ExecuteNonQuery();
+                            c.Open();
+                            Exec(c, "PRAGMA foreign_keys=OFF");
+                            using (var cmd = c.CreateCommand())
+                            {
+                                cmd.CommandText = "ATTACH DATABASE $p AS shard";
+                                cmd.Parameters.AddWithValue("$p", shardDb);
+                                cmd.ExecuteNonQuery();
+                                cmd.CommandText = "INSERT INTO catalog_records (" + SnapshotColumns + ") SELECT " + SnapshotColumns + " FROM shard.catalog_records";
+                                cmd.ExecuteNonQuery();
+                                cmd.CommandText = "DETACH DATABASE shard";
+                                cmd.ExecuteNonQuery();
+                            }
                         }
                     }
+                    catch (SqliteException ex)
+                    {
+                        if (ex.Message.IndexOf("UNIQUE constraint failed: catalog_records.record_id", StringComparison.OrdinalIgnoreCase) >= 0)
+                            return Result("SHARD_DUPLICATE_RECORD", "Shard " + shard.Number + " duplicates a record_id from another shard.");
+                        return Result("SHARD_COPY_FAILED", "Shard " + shard.Number + " could not be copied: " + ex.Message);
+                    }
                     totalRows += shardRows;
+                }
+
+                // Shard boundary contract: shards are disjoint ranges of record_id.
+                var orderedRanges = idRanges.Where(r => !String.IsNullOrEmpty(r[0]))
+                    .OrderBy(r => r[0], StringComparer.Ordinal).ToList();
+                for (int i = 1; i < orderedRanges.Count; i++)
+                {
+                    if (String.CompareOrdinal(orderedRanges[i - 1][1], orderedRanges[i][0]) >= 0)
+                        return Result("SHARD_BOUNDARY_OVERLAP", "Shard record_id ranges overlap: " +
+                            orderedRanges[i - 1][0] + ".." + orderedRanges[i - 1][1] + " vs " +
+                            orderedRanges[i][0] + ".." + orderedRanges[i][1]);
                 }
 
                 if (totalRows != manifest.RecordCount)
@@ -365,6 +441,7 @@ namespace Oumijia.CatalogClient
         {
             return new Dictionary<string, IShardCodec>(StringComparer.OrdinalIgnoreCase)
             {
+                ["zip"] = new ZipShardCodec(),
                 ["deflate"] = new DeflateShardCodec(),
                 ["zstd"] = new ZstdShardCodec()
             };

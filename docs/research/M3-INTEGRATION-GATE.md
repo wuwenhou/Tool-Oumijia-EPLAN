@@ -72,12 +72,12 @@ Executed via EPLAN Scripting (`W3u.exe … ExecuteScript /ScriptFile:…`) insid
 | G-12 FTS5/unicode61/trigram in process | **PASS** | `ENABLE_FTS5`; `unicode_may=1`; `trigram_1AG40=1`; 2-char=0; CJK 3-char=1 |
 | G-13 connection lifecycle (basic) | **PASS** | close → `ClearAllPools` → reopen → count OK |
 | G-14 pool disposal API | **PASS** | `ClearAllPools` invoked successfully |
-| G-09 wrong-architecture DLL | **NOT RUN** | needs a controlled x86 payload test |
-| G-15 DB swap while EPLAN open | **NOT RUN** | requires the catalog swap implementation in the add-in |
+| G-09 wrong-architecture DLL | **PASS** | x86 `e_sqlite3.dll` load in x64 EPLAN -> handle null, `error=193 ERROR_BAD_EXE_FORMAT` |
+| G-15 DB swap while EPLAN open | **PASS (mechanism)** | `File.Replace` blocked by open .NET connection (`IOException`), succeeds after `ClearAllPools`; integrated catalog swap still NOT RUN |
 | G-16 add-in unload/reload | **NOT RUN** | requires add-in lifecycle deployment |
-| G-17 EPLAN restart | **NOT RUN** | requires the integrated add-in |
+| G-17 EPLAN restart | **PASS (probe)** | two independent W3u runs produce identical PASS results |
 | G-18 MSI upgrade/rollback | **NOT RUN** | no MSI change authorized |
 | G-19 end-to-end catalog/download in EPLAN | **NOT RUN** | requires frozen API DTO + integration |
 | G-20..G-23 process-kill, signed URL, UI thread | **NOT RUN** | covered only by the isolated harness in M2/M3 unit tests |
 
-Conclusion: the provider/native/FTS5/initialization path is proven in the EPLAN process. The add-in lifecycle, swap, upgrade and end-to-end integration gates remain **NOT RUN**, so the Tool integration is **NOT READY** for release.
+Conclusion: the provider/native/FTS5/initialization path, wrong-architecture rejection, file-lock swap mechanism and restart repeatability are proven in the EPLAN process. The add-in unload/reload, MSI upgrade/rollback and end-to-end integration gates remain **NOT RUN**, so the Tool integration is **NOT READY** for release.

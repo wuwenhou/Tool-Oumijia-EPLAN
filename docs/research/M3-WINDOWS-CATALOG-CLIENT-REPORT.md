@@ -140,6 +140,22 @@ Regression builds: `Oumijia.EdzReader`, `Oumijia.EplanUi`, `Oumijia.EplanAddIn` 
 
 See `artifacts/M3-SHA256-MANIFEST.txt` and `artifacts/M3-DELIVERY.json`. The remote branch HEAD is verified with `git ls-remote` and reported on Issue #9.
 
-## 9. Tóm tắt tiếng Việt
+## 9. M3 integration alignment follow-up (same branch, consolidated)
+
+Inputs: `M3_INTEGRATION_ALIGNMENT.md` + updated `M3_EDGE_INTEGRATION_CONTRACT_DRAFT.md` (Backend `agent/m3-cloudflare-d1-workers-r2` @ `f22e1c07ce0490cc584bb08b5f7667f0bb249821`). Full decisions: `docs/research/M3_WINDOWS_INTEGRATION_CONTRACT.md`.
+
+- **Projection (IA-09):** exact `catalog_records` DDL (columns/types/nullability), `record_id` UNIQUE as the only unique key, `sha256` deliberately non-unique, six required B-tree indexes and the two FTS5 tables are recorded in the contract note §1.
+- **Stable order / shard boundary:** `ORDER BY part_key_norm, record_id` (keyset, no deep OFFSET). Shards must be disjoint `record_id` ranges; the client now rejects overlap (`SHARD_BOUNDARY_OVERLAP`) and duplicate records (`SHARD_DUPLICATE_RECORD`). New test S-17 PASS.
+- **Container:** canonical first-integration container is now **ZIP archive** with exactly one entry `shard-{NNNNN}.sqlite`, Deflate method 8, no encryption. `ZipShardCodec` validates the local header, entry count, entry name and method. Raw `deflate` remains an explicit legacy/test codec (S-18 PASS). `zstd` remains `ZSTD_CODEC_NOT_VERIFIED`.
+- **Manifest:** canonical byte rules, fixed property template, no self-hash field (out-of-band `manifest_sha256` over exact bytes), RFC3339 `Z` timestamps, integer numbers, `total_bytes`/`record_count` sums, lowercase shard SHA-256. Exact-byte verification is implemented; duplicate/unknown property rejection is a documented GAP.
+- **`filename_key_v1` (IA-10):** `@edz-file:` is confirmed as the cross-system canonical prefix; NFC → lower (not casefold), OS-independent basename, no trim, no diacritic removal. Fifteen shared vectors and the prefix boundary are tested (P-25.*, P-26 PASS).
+- **Download (IA-11):** URL memory-only, redaction, opaque persistent IDs, expiry refresh under the same idempotency key, HTTPS/host allow-list/redirect blocking, `.part` + size/SHA + atomic rename are implemented and tested; field names and URL type remain open.
+- **EPLAN checks (EPLAN 2022.0.3 x64, script probe, two independent runs):** x64 native resolution, FTS5 unicode61+trigram, **wrong-architecture x86 DLL rejected with error 193**, **swap blocked while connection open and successful after `ClearAllPools`**, restart repeatability. Add-in unload/reload, MSI upgrade/rollback and integrated end-to-end remain **NOT RUN**.
+
+**Test suite after alignment: `TOTAL=77 PASS=77 FAIL=0 SKIP=0`** (the earlier 59/59 result is preserved as historical evidence). Log: `artifacts/m3-evidence/tests.log`.
+
+**Still NOT READY:** Tool provider integration, add-in lifecycle, MSI upgrade/rollback, frozen API DTO, real Worker/License Server, zstd, 1–2 character substring, delta enablement.
+
+## 10. Tóm tắt tiếng Việt
 
 Đã triển khai M3 phía Windows thành một thư viện độc lập `Oumijia.CatalogClient` (không tham chiếu bởi Tool runtime): provider SQLite/FTS5 với exact part-key, filename prefix, manufacturer, tìm kiếm text có chuẩn hoá tiếng Việt và **FTS escaping trong production code**; snapshot bootstrap có kiểm SHA-256 từng shard, integrity check và atomic swap (giữ DB cũ nếu lỗi); cursor opaque và delta mặc định tắt; download client chỉ dùng một License Key + session token, request theo `version_id`, tải trực tiếp R2 vào `.part`, bắt buộc HTTPS/host allow-list/chặn redirect, verify size+SHA rồi mới rename, refresh URL khi hết hạn. Test harness **59/59 PASS**. Quan trọng nhất: probe chạy trong tiến trình EPLAN thật đã **PASS** cho x64/native DLL resolution/FTS5 unicode61+trigram/init+pool clear; các gate add-in unload/reload, swap khi EPLAN mở, MSI upgrade và end-to-end vẫn **NOT RUN** → tích hợp Tool vẫn **NOT READY**. Không đổi production csproj/runtime, MSI, EPLAN settings, release hay main.

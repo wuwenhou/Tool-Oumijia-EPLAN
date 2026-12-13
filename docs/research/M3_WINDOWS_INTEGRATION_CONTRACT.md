@@ -1,0 +1,179 @@
+# M3 Windows Integration Contract (AGENT-01)
+
+- **Status:** PROPOSED technical contract for cross-agent review. It does not freeze Backend API DTOs, commercial policy, deployment or production actions.
+- **Branch:** `agent/m3-windows-catalog-client`
+- **Shared inputs reviewed:** `M3_INTEGRATION_ALIGNMENT.md` and `M3_EDGE_INTEGRATION_CONTRACT_DRAFT.md` from Backend `agent/m3-cloudflare-d1-workers-r2` @ `f22e1c07ce0490cc584bb08b5f7667f0bb249821`.
+- **Scope:** IA-09 (snapshot DTO/projection/sort/manifest/container), IA-10 (`filename_key_v1`), IA-11 (download DTO/host/TTL). No Tool runtime, production csproj, MSI, installer, EPLAN settings, release or main change.
+
+## 1. SQLite snapshot projection
+
+The exported shard is a SQLite database containing exactly one customer-visible table, `catalog_records`. It must not contain the operational M1 schema, Telegram/source IDs, R2 object keys, license references, device IDs, tokens or operator notes.
+
+```sql
+CREATE TABLE catalog_records (
+    rowid                 INTEGER PRIMARY KEY,          -- local only, not an API identity
+    record_id             TEXT    NOT NULL UNIQUE,      -- stable customer record identity
+    version_id            TEXT    NOT NULL,              -- opaque
+    product_id            TEXT    NOT NULL,              -- opaque
+    artifact_id           TEXT    NOT NULL,              -- opaque
+    publication_id        TEXT,                         -- opaque, nullable
+    sha256                TEXT    NOT NULL CHECK(length(sha256)=64),
+    size_bytes            INTEGER NOT NULL CHECK(size_bytes>0),
+    part_key              TEXT    NOT NULL,              -- exact EPLAN key, never rewritten
+    part_key_norm         TEXT    NOT NULL,              -- search-only normalization
+    filename              TEXT    NOT NULL,
+    filename_key_v1       TEXT    NOT NULL,              -- frozen M1 identity
+    manufacturer_id       TEXT,
+    manufacturer_name     TEXT,
+    manufacturer_norm     TEXT,
+    product_group_id      TEXT,
+    product_group_name    TEXT,
+    description           TEXT,                         -- NULL when missing
+    description_norm      TEXT,                         -- search-only
+    ean                   TEXT,                         -- NULL when missing
+    metadata_state        TEXT    NOT NULL DEFAULT 'MISSING',
+    validation_level      TEXT    NOT NULL DEFAULT 'Unknown',
+    validation_result     TEXT,
+    eplan_version_build   TEXT,
+    availability          TEXT    NOT NULL DEFAULT 'Unknown',
+    download_capable      INTEGER NOT NULL DEFAULT 0,
+    is_current_selected   INTEGER NOT NULL DEFAULT 0,
+    selection_state       TEXT,
+    relation_type         TEXT    NOT NULL DEFAULT 'Related',  -- Primary|Related
+    is_conflict_hidden    INTEGER NOT NULL DEFAULT 0,
+    is_withdrawn          INTEGER NOT NULL DEFAULT 0,
+    withdrawn_reason      TEXT,
+    updated_at            TEXT    NOT NULL DEFAULT ''
+);
+```
+
+Required indexes:
+
+```sql
+CREATE INDEX idx_records_part_norm    ON catalog_records(part_key_norm);
+CREATE INDEX idx_records_filename_key ON catalog_records(filename_key_v1);
+CREATE INDEX idx_records_mfr_norm     ON catalog_records(manufacturer_norm);
+CREATE INDEX idx_records_flags        ON catalog_records(validation_level, availability, is_withdrawn, is_conflict_hidden);
+CREATE INDEX idx_records_keyset       ON catalog_records(part_key_norm, record_id);
+CREATE INDEX idx_records_sha          ON catalog_records(sha256);
+```
+
+Required FTS5 tables (external content, `content_rowid='rowid'`):
+
+- `fts_unicode`: `part_key_norm, filename_key_v1, manufacturer_norm, description_norm`, tokenizer `unicode61 remove_diacritics 2`.
+- `fts_trigram`: `part_key_norm, filename_key_v1`, tokenizer `trigram case_sensitive 0`.
+
+Unique keys: `record_id` only. `sha256` is **not** unique (one blob may serve many records).
+
+Implementation status: **implemented** in `SqliteCatalogProvider.BaseSchema`; the test shard DDL mirrors it.
+
+## 2. Stable sort order and shard boundary
+
+- **Stable local order:** `ORDER BY part_key_norm ASC, record_id ASC` using SQLite BINARY collation. Keyset pagination is `(part_key_norm, record_id) > (@afterKey, @afterId)`; no deep OFFSET.
+- **Shard boundary contract:** shards are disjoint sets of `record_id`. Each shard is validated with `min(record_id)`/`max(record_id)`; sorted ranges must not overlap (`previous.max < next.min`). Duplicate `record_id` across shards is rejected.
+- **Implementation status:** keyset ordering and boundary overlap detection are implemented (`SHARD_BOUNDARY_OVERLAP`, `SHARD_DUPLICATE_RECORD`). The shard-to-shard ordering itself does not affect the final DB because each row is keyed by `record_id`.
+
+## 3. Canonical manifest
+
+- **Byte serialization:** UTF-8 without BOM, no trailing whitespace, no trailing newline. Any LF is literal content.
+- **Property order (fixed template):** `schema_version`, `contract_version`, `snapshot_id`, `generation`, `generated_at_utc`, `record_count`, `total_bytes`, `previous_snapshot_id`, `min_client_version`, `data_watermark`, `shards`; each shard: `number`, `sha256`, `size_bytes`, `row_count`, `codec`, `payload_ref`.
+- **Self-hash exclusion:** the manifest contains **no self-hash property**. `manifest_sha256` is supplied out-of-band by the trusted transport and is the SHA-256 of the exact manifest bytes.
+- **Timestamp encoding:** RFC 3339 UTC, `yyyy-MM-ddTHH:mm:ssZ`, no fractional seconds.
+- **Numbers:** JSON integers only (no floats/exponents). `total_bytes` = sum of shard `size_bytes`; `record_count` = sum of shard `row_count`.
+- **Shard `sha256`:** lowercase 64-hex SHA-256 of the exact served shard payload bytes.
+- **Shard `size_bytes`:** exact served payload byte length.
+- **Shard `row_count`:** rows in `catalog_records` inside the decoded SQLite shard.
+- **`payload_ref`:** opaque API path/id; never an R2 key or signed URL.
+- **Strings:** opaque IDs are not normalized; no HTML escaping; duplicate keys and unknown properties are rejected by the final parser.
+
+Implementation status: exact-byte hashing is implemented. Duplicate/unknown property rejection is **not yet implemented** in `SnapshotManifest.Parse` (GAP; needs the frozen template).
+
+## 4. Container: ZIP/deflate
+
+- **Canonical first-integration container: ZIP archive**, exactly one entry named `shard-{number:D5}.sqlite`.
+- **Compression method: Deflate (8)**; no encryption; no directory entries; UTF-8/ASCII names; ZIP64 allowed.
+- The manifest `sha256`/`size_bytes` are over the ZIP bytes; `row_count` is over the SQLite DB inside.
+- **Raw deflate** (`codec="deflate"`) is accepted only as an explicit legacy/test value, not the default.
+- **Zstandard remains disabled** (`ZSTD_CODEC_NOT_VERIFIED`). `.sqlite.zst` is not assumed usable. Deflate is available through the .NET Framework built-in `System.IO.Compression`.
+- Implementation: `ZipShardCodec` validates the local header (signature, no encryption flag, method 8), exactly one entry, plain `.sqlite` name, then extracts.
+
+## 5. `filename_key_v1`
+
+**Decision:** `@edz-file:` is the **cross-system canonical prefix**, not a Windows-local decoration. The rule is frozen M1:
+
+```text
+filename_key_v1 = "@edz-file:" + NFC(basename).lower()
+```
+
+- basename = text after the last `/` **or** `\` (OS-independent).
+- `.lower()` (invariant), **not** casefold.
+- No trimming, no diacritic removal, extension kept.
+
+Test vectors:
+
+| Input | Expected |
+|---|---|
+| `Part.edz` | `@edz-file:part.edz` |
+| `PART.EDZ` | `@edz-file:part.edz` |
+| `Động cơ.edz` | `@edz-file:động cơ.edz` |
+| `ĐỘNG CƠ.EDZ` | `@edz-file:động cơ.edz` |
+| `Ma\u0301y.edz` (NFD) | `@edz-file:máy.edz` |
+| `Máy.edz` (NFC) | `@edz-file:máy.edz` |
+| `C:\dir\Part.edz` | `@edz-file:part.edz` |
+| `/dir/Part.edz` | `@edz-file:part.edz` |
+| `dir/sub/Part.edz` | `@edz-file:part.edz` |
+| ` Part.edz` | `@edz-file: part.edz` |
+| `a.b.c.edz` | `@edz-file:a.b.c.edz` |
+| `Đ.edz` | `@edz-file:đ.edz` |
+| `\u0131.edz` (dotless i) | `@edz-file:\u0131.edz` |
+| `ß.edz` | `@edz-file:ß.edz` |
+| `電動機.edz` | `@edz-file:電動機.edz` |
+
+Prefix boundary: range is `[prefix, prefix + "\uFFFF")`. `@edz-file:a` matches `a.edz` and `ab.edz`, not `b.edz`.
+
+Note: `filename_key_v1` keeps `đ` (it does not map to `d`). Diacritic-insensitive filename search requires a separate normalized index; it must not rewrite this key.
+
+## 6. Download DTO consumption
+
+Consumed fields (provisional names from the draft): `version_id`, `idempotency_key`, `authorization_id`, `download_url`, `expected_sha256`, `expected_size_bytes`, `required_headers`, `expires_at`, bearer `session_token`; activation inputs `license_key`, `device_id`, `client_version`.
+
+- **URL is memory-only.** It is never written to SQLite, history, logs, telemetry, crash reports or UI. `Redaction.RedactUrl` keeps scheme/host/path; exceptions never include it.
+- **Persistent opaque IDs:** `version_id`, `authorization_id`, `reservation_id` may be stored as opaque strings; the signed URL may not. Session token is DPAPI-stored; License Key is transient and never stored.
+- **Expiry:** `expires_at` or HTTP `403`/`404`/`410` triggers a fresh URL under the **same** idempotency key/reservation. The old URL is never reused.
+- **URL policy:** HTTPS only (loopback HTTP in tests), exact host allow-list, no userinfo/fragment, redirects blocked by default, no cross-origin credential forwarding.
+- **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
+- **Not ready:** field names, URL type (SigV4 vs opaque), TTL, host list and required headers need Backend/Cloudflare approval (IA-11).
+
+## 7. EPLAN checks (EPLAN 2022.0.3 x64, script probe)
+
+| Check | Result | Evidence |
+|---|---|---|
+| Add-in process x64 / native resolution | **PASS** | `eplan-probe-alignment-run1.log` / `run2.log` |
+| FTS5 unicode61 + trigram in EPLAN | **PASS** | same |
+| Wrong-architecture (x86) native DLL rejection | **PASS** | `x86_load_error=193 (ERROR_BAD_EXE_FORMAT)` |
+| Atomic swap while connection open | **PASS (mechanism)** | `swap_while_open=BLOCKED IOException`, `swap_after_clear=OK` |
+| EPLAN restart repeatability | **PASS** | two independent W3u runs, identical results |
+| Add-in unload/reload | **NOT RUN** | no supported mechanism without registration/settings change |
+| MSI upgrade/rollback | **NOT RUN** | requires MSI change (not authorized) |
+| Integrated catalog end-to-end in EPLAN | **NOT RUN** | requires frozen API DTO and Tool integration |
+
+No PASS is claimed for NOT RUN items.
+
+## 8. Open items for Cloudflare/Backend approval
+
+1. Freeze the manifest property template and canonicalization (fixed template vs RFC 8785 JCS); confirm duplicate/unknown key rejection.
+2. Confirm the shard naming, `payload_ref` type and ZIP entry convention.
+3. Confirm ZIP/deflate as the first-integration codec and the R2 key naming; zstd stays disabled.
+4. Confirm snapshot authentication, paging endpoint and watermark token format.
+5. Confirm download URL type, host allow-list, required headers and TTL.
+6. Confirm session token format/claims and device ID semantics (IA-01/02/04/05/11 remain owner decisions).
+7. Confirm the error envelope and the exact JSON field names for activation/authorization.
+8. Confirm that only opaque IDs and no private source identifiers are exported.
+
+## 9. Implementation GAPs
+
+- Manifest parser does not yet reject duplicate/unknown properties.
+- Shard boundary is validated by `record_id` range; the full `(part_key_norm, record_id)` tuple ordering is a local query order, not a shard boundary claim.
+- Download DTO names are provisional; no real Worker/License Server exists.
+- Add-in lifecycle, MSI upgrade/rollback and end-to-end integration remain NOT RUN.
+- Tool product version `0.7.3` and catalog client version `UNASSIGNED` are unchanged; the current Tool is not a supported catalog client.

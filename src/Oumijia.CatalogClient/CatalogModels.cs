@@ -96,7 +96,10 @@ namespace Oumijia.CatalogClient
         public static string KeyV1(string basenameOrPath)
         {
             string name = basenameOrPath ?? String.Empty;
-            try { name = System.IO.Path.GetFileName(name) ?? name; } catch { }
+            // OS-independent basename: both separators are honoured on every platform.
+            int separator = name.LastIndexOfAny(new[] { '/', '\\' });
+            if (separator >= 0) name = name.Substring(separator + 1);
+            // Frozen M1 rule: NFC then lower(). Not casefold, no trimming, no diacritic removal.
             return "@edz-file:" + name.Normalize(NormalizationForm.FormC).ToLowerInvariant();
         }
     }

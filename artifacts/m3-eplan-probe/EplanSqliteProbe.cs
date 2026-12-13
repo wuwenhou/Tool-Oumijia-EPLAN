@@ -7,8 +7,11 @@ using Eplan.EplApi.Scripting;
 
 public class EplanSqliteProbe
 {
-    [DllImport("kernel32", SetLastError = true)]
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool SetDllDirectory(string path);
+
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr LoadLibrary(string path);
 
     private static string _dir;
     private static StringBuilder _log;
@@ -85,6 +88,42 @@ public class EplanSqliteProbe
                     _log.AppendLine("native_module=" + module.FileName);
             }
 
+            // Wrong-architecture native DLL must be rejected by the x64 process.
+            IntPtr x86 = LoadLibrary(Path.Combine(_dir, "e_sqlite3_x86.dll"));
+            int loadError = Marshal.GetLastWin32Error();
+            _log.AppendLine("x86_load_handle_zero=" + (x86 == IntPtr.Zero));
+            _log.AppendLine("x86_load_error=" + loadError + " (193=ERROR_BAD_EXE_FORMAT)");
+
+            // Atomic swap while a .NET connection is open, then after pool clear.
+            string swapA = Path.Combine(_dir, "swap-a.db");
+            string swapB = Path.Combine(_dir, "swap-b.db");
+            string swapBackup = Path.Combine(_dir, "swap-backup.db");
+            foreach (string f in new[] { swapA, swapB, swapBackup, swapA + "-wal", swapA + "-shm" }) if (File.Exists(f)) File.Delete(f);
+            CreateDb(connType, swapA, "A");
+            CreateDb(connType, swapB, "B");
+            object held = Activator.CreateInstance(connType, new object[] { "Data Source=" + swapA + ";Pooling=True" });
+            connType.GetMethod("Open", Type.EmptyTypes).Invoke(held, null);
+            try
+            {
+                File.Replace(swapB, swapA, swapBackup, true);
+                _log.AppendLine("swap_while_open=UNEXPECTED_SUCCESS");
+            }
+            catch (Exception ex)
+            {
+                _log.AppendLine("swap_while_open=BLOCKED " + ex.GetType().Name);
+            }
+            connType.GetMethod("Close", Type.EmptyTypes).Invoke(held, null);
+            connType.GetMethod("ClearAllPools", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null).Invoke(null, null);
+            try
+            {
+                File.Replace(swapB, swapA, swapBackup, true);
+                _log.AppendLine("swap_after_clear=OK");
+            }
+            catch (Exception ex)
+            {
+                _log.AppendLine("swap_after_clear=FAIL " + ex.GetType().Name + ": " + ex.Message);
+            }
+
             connType.GetMethod("Close", Type.EmptyTypes).Invoke(conn, null);
             connType.GetMethod("ClearAllPools", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null).Invoke(null, null);
             object conn2 = Activator.CreateInstance(connType, new object[] { "Data Source=" + Path.Combine(_dir, "probe.sqlite3") + ";Pooling=True" });
@@ -103,7 +142,7 @@ public class EplanSqliteProbe
         }
         finally
         {
-            File.WriteAllText(Path.Combine(_dir, "eplan-probe.log"), _log.ToString());
+            File.WriteAllText(Path.Combine(_dir, "eplan-probe-alignment.log"), _log.ToString());
         }
     }
 
@@ -111,5 +150,17 @@ public class EplanSqliteProbe
     {
         commandText.SetValue(cmd, sql, null);
         return cmdType.GetMethod("ExecuteScalar", Type.EmptyTypes).Invoke(cmd, null);
+    }
+
+    private static void CreateDb(Type connType, string path, string value)
+    {
+        object local = Activator.CreateInstance(connType, new object[] { "Data Source=" + path + ";Pooling=False" });
+        connType.GetMethod("Open", Type.EmptyTypes).Invoke(local, null);
+        object cmd = connType.GetMethod("CreateCommand", Type.EmptyTypes).Invoke(local, null);
+        Type cmdType = cmd.GetType();
+        cmdType.GetProperty("CommandText").SetValue(cmd,
+            "CREATE TABLE t(v TEXT); INSERT INTO t VALUES('" + value + "')", null);
+        cmdType.GetMethod("ExecuteNonQuery", Type.EmptyTypes).Invoke(cmd, null);
+        connType.GetMethod("Close", Type.EmptyTypes).Invoke(local, null);
     }
 }

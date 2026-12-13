@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -55,6 +56,9 @@ namespace Oumijia.CatalogClient.Tests
                 p.UpsertRecord(Rec("R5", "V5", "P5", "A5", "WITHDRAWN-1", "W.edz", "Synthetic", "Withdrawn", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true, null, true));
                 p.UpsertRecord(Rec("R6", "V6", "P6", "A6", "CONFLICT-1", "C.edz", "Synthetic", "Conflict", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true, null, false, true));
                 p.UpsertRecord(Rec("R8", "V8", "P8", "A8", "AB-123", "Ab.edz", "Synthetic", "Short token record", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
+                p.UpsertRecord(Rec("R9", "V9", "P9", "A9", "PREFIX-A", "a.edz", "Synthetic", "Prefix a", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
+                p.UpsertRecord(Rec("R10", "V10", "P10", "A10", "PREFIX-AB", "ab.edz", "Synthetic", "Prefix ab", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
+                p.UpsertRecord(Rec("R11", "V11", "P11", "A11", "PREFIX-B", "b.edz", "Synthetic", "Prefix b", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
 
                 Check("P-01", "exact part key preserves canonical value",
                     "1 result, 6ES7 215-1AG40-0XB0",
@@ -144,7 +148,7 @@ namespace Oumijia.CatalogClient.Tests
                     if (!page.HasMore) break;
                     ak = page.NextPartKey; ai = page.NextRecordId;
                 }
-                Check("P-17", "keyset walk returns every visible record once", "3 visible records", seen.Count, seen.Count == 3);
+                Check("P-17", "keyset walk returns every visible record once", "6 visible records", seen.Count, seen.Count == 6);
 
                 var bounded = p.Search(new CatalogQuery { Limit = 10000 });
                 Check("P-18", "limit is bounded", "<= 200", bounded.Items.Count, bounded.Items.Count <= CatalogQuery.MaxLimit);
@@ -176,6 +180,39 @@ namespace Oumijia.CatalogClient.Tests
                 Check("P-24", "EPLAN_APPROVED badge shows tested version",
                     "contains 2022.0.3", CatalogVisibilityPolicy.BadgeText(CatalogValidationLevel.EplanApproved, "2022.0.3"),
                     CatalogVisibilityPolicy.BadgeText(CatalogValidationLevel.EplanApproved, "2022.0.3").Contains("2022.0.3"));
+
+                // filename_key_v1 shared vectors: "@edz-file:" is the cross-system canonical prefix.
+                var filenameVectors = new Dictionary<string, string>
+                {
+                    { "Part.edz", "@edz-file:part.edz" },
+                    { "PART.EDZ", "@edz-file:part.edz" },
+                    { "Động cơ.edz", "@edz-file:động cơ.edz" },
+                    { "ĐỘNG CƠ.EDZ", "@edz-file:động cơ.edz" },
+                    { "Ma\u0301y.edz", "@edz-file:máy.edz" },
+                    { "Máy.edz", "@edz-file:máy.edz" },
+                    { @"C:\dir\Part.edz", "@edz-file:part.edz" },
+                    { "/dir/Part.edz", "@edz-file:part.edz" },
+                    { "dir/sub/Part.edz", "@edz-file:part.edz" },
+                    { " Part.edz", "@edz-file: part.edz" },
+                    { "a.b.c.edz", "@edz-file:a.b.c.edz" },
+                    { "Đ.edz", "@edz-file:đ.edz" },
+                    { "\u0131.edz", "@edz-file:\u0131.edz" },
+                    { "ß.edz", "@edz-file:ß.edz" },
+                    { "電動機.edz", "@edz-file:電動機.edz" }
+                };
+                int vi = 0;
+                foreach (var kv in filenameVectors)
+                {
+                    vi++;
+                    string actual = FilenameIdentity.KeyV1(kv.Key);
+                    Check("P-25." + vi, "filename_key_v1 vector " + vi, kv.Value, actual, actual == kv.Value);
+                }
+
+                var prefixA = p.Search(new CatalogQuery { FilenamePrefix = "@edz-file:a" });
+                var prefixIds = prefixA.Items.Select(x => x.CatalogRecordId).OrderBy(x => x).ToList();
+                Check("P-26", "filename prefix boundary includes a/ab, excludes b",
+                    "R10,R8,R9", String.Join(",", prefixIds),
+                    prefixIds.SequenceEqual(new[] { "R10", "R8", "R9" }));
             }
         }
 
@@ -233,7 +270,7 @@ namespace Oumijia.CatalogClient.Tests
 
             // S-04 shard is not a valid SQLite DB (hash is correct for the payload).
             string active4 = NewActiveDb("active-integrity.db");
-            byte[] notSqlite = Deflate(Encoding.UTF8.GetBytes("this is not a sqlite database at all"));
+            byte[] notSqlite = Zip("shard-00001.sqlite", Encoding.UTF8.GetBytes("this is not a sqlite database at all"));
             mock.SnapshotShards["1"] = notSqlite;
             byte[] manifestCorrupt = BuildManifest(shardRows, new[] { hashes[0], MockWorker.Sha256Hex(notSqlite) },
                 new[] { sizes[0], notSqlite.Length }, "1.0.0.0", "3");
@@ -353,6 +390,44 @@ namespace Oumijia.CatalogClient.Tests
             };
             var staleResult = new DeltaApplier(active13, true).Apply(stale, new SyncCursor { StreamId = "catalog", BaseSnapshotId = "snap-1", FromWatermark = "wm-2", ToWatermark = "wm-3" });
             Check("S-16", "stale entity revision skipped", "skipped=1", staleResult.Skipped, staleResult.Skipped == 1);
+
+            // S-17 shard boundary overlap (disjoint record_id ranges are required).
+            string active17 = NewActiveDb("active-boundary.db");
+            long r0, r1; string h0, h1; long z0, z1;
+            mock.SnapshotShards["0"] = MakeShardDbFromIds(0, new[] { "A-1", "A-3" }, out r0, out h0, out z0);
+            mock.SnapshotShards["1"] = MakeShardDbFromIds(1, new[] { "A-2", "A-4" }, out r1, out h1, out z1);
+            byte[] manifest17 = BuildManifest(new[] { (int)r0, (int)r1 }, new[] { h0, h1 }, new[] { z0, z1 }, "1.0.0.0", "3");
+            SnapshotApplyResult overlap = ApplySnapshot(mock, manifest17, "1.0.0.0", active17);
+            Check("S-17", "overlapping shard record_id ranges rejected",
+                "SHARD_BOUNDARY_OVERLAP + active unchanged",
+                overlap.ErrorCode + " rows=" + CountActive(active17),
+                overlap.ErrorCode == "SHARD_BOUNDARY_OVERLAP" && CountActive(active17) == 1);
+
+            // S-18 legacy raw-deflate codec remains accepted explicitly.
+            string active18 = NewActiveDb("active-legacy-deflate.db");
+            long r18; string h18; long z18;
+            byte[] zip18 = MakeShardDb(0, 0, 3, out r18, out h18, out z18);
+            byte[] raw18 = UnzipSingle(zip18);
+            byte[] def18 = Deflate(raw18);
+            mock.SnapshotShards["0"] = def18;
+            byte[] manifest18 = BuildManifest(new[] { (int)r18 }, new[] { MockWorker.Sha256Hex(def18) },
+                new[] { (long)def18.Length }, "1.0.0.0", "3", codec: "deflate");
+            SnapshotApplyResult legacy = ApplySnapshot(mock, manifest18, "1.0.0.0", active18);
+            using (var p18 = new SqliteCatalogProvider(active18))
+                Check("S-18", "legacy raw deflate codec accepted", "applied + 3 rows",
+                    legacy.Applied + " rows=" + p18.Count(), legacy.Applied && p18.Count() == 3);
+        }
+
+        private static byte[] UnzipSingle(byte[] zip)
+        {
+            using (var ms = new MemoryStream(zip))
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Read, true))
+            using (var entry = archive.Entries[0].Open())
+            using (var output = new MemoryStream())
+            {
+                entry.CopyTo(output);
+                return output.ToArray();
+            }
         }
 
         // ================================================================ download
@@ -559,7 +634,7 @@ namespace Oumijia.CatalogClient.Tests
         }
 
         private static byte[] BuildManifest(int[] shardRows, string[] shas, long[] sizes, string minClient, string schema,
-            string codec = "deflate", long? totalOverride = null)
+            string codec = "zip", long? totalOverride = null)
         {
             var shards = new List<object>();
             for (int i = 0; i < shardRows.Length; i++)
@@ -628,12 +703,67 @@ namespace Oumijia.CatalogClient.Tests
             }
             SqliteConnection.ClearAllPools();
             byte[] raw = File.ReadAllBytes(path);
-            byte[] compressed = Deflate(raw);
+            byte[] compressed = Zip("shard-" + shardNumber.ToString("D5", CultureInfo.InvariantCulture) + ".sqlite", raw);
             rows = count;
             sha = MockWorker.Sha256Hex(compressed);
             size = compressed.Length;
             File.Delete(path);
             return compressed;
+        }
+
+        private static byte[] MakeShardDbFromIds(int shardNumber, string[] ids, out long rows, out string sha, out long size)
+        {
+            string path = Path.Combine(_work, "shard-ids-" + shardNumber + "-" + Guid.NewGuid().ToString("N") + ".db");
+            using (var c = new SqliteConnection("Data Source=" + path))
+            {
+                c.Open();
+                using (var cmd = c.CreateCommand()) { cmd.CommandText = ShardDdl; cmd.ExecuteNonQuery(); }
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    using (var cmd = c.CreateCommand())
+                    {
+                        cmd.CommandText = @"INSERT INTO catalog_records
+                            (record_id,version_id,product_id,artifact_id,sha256,size_bytes,part_key,part_key_norm,
+                             filename,filename_key_v1,description,description_norm,validation_level,availability,
+                             download_capable,relation_type)
+                            VALUES($id,$v,$p,$a,$sha,$size,$pk,$pkn,$fn,$fk,$desc,$descn,'SourceOriginal','Available',1,'Primary')";
+                        cmd.Parameters.AddWithValue("$id", ids[i]);
+                        cmd.Parameters.AddWithValue("$v", "V-" + ids[i]);
+                        cmd.Parameters.AddWithValue("$p", "P-" + ids[i]);
+                        cmd.Parameters.AddWithValue("$a", "A-" + shardNumber);
+                        cmd.Parameters.AddWithValue("$sha", MockWorker.Sha256Hex(Encoding.UTF8.GetBytes(ids[i])));
+                        cmd.Parameters.AddWithValue("$size", 100 + i);
+                        cmd.Parameters.AddWithValue("$pk", "PART-" + ids[i]);
+                        cmd.Parameters.AddWithValue("$pkn", SearchTextNormalizer.Normalize("PART-" + ids[i]));
+                        cmd.Parameters.AddWithValue("$fn", ids[i] + ".edz");
+                        cmd.Parameters.AddWithValue("$fk", FilenameIdentity.KeyV1(ids[i] + ".edz"));
+                        cmd.Parameters.AddWithValue("$desc", "Boundary test " + ids[i]);
+                        cmd.Parameters.AddWithValue("$descn", SearchTextNormalizer.Normalize("Boundary test " + ids[i]));
+                        cmd.ExecuteNonQuery();
+                    }
+                }
+            }
+            SqliteConnection.ClearAllPools();
+            byte[] raw = File.ReadAllBytes(path);
+            byte[] compressed = Zip("shard-" + shardNumber.ToString("D5", CultureInfo.InvariantCulture) + ".sqlite", raw);
+            rows = ids.Length;
+            sha = MockWorker.Sha256Hex(compressed);
+            size = compressed.Length;
+            File.Delete(path);
+            return compressed;
+        }
+
+        private static byte[] Zip(string entryName, byte[] content)
+        {
+            using (var ms = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, true))
+                {
+                    ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+                    using (Stream s = entry.Open()) s.Write(content, 0, content.Length);
+                }
+                return ms.ToArray();
+            }
         }
 
         private static byte[] Deflate(byte[] raw)
