@@ -143,6 +143,7 @@ Consumed fields from the Backend API DTO §6 candidate (NOT FROZEN): `version_id
 - **URL policy:** HTTPS only (loopback HTTP in tests), exact host allow-list, no userinfo/fragment, redirects blocked by default, no cross-origin credential forwarding.
 - **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
 - **Not ready:** A `202 RESERVED` response with `url: null` is not downloadable; the client returns `DOWNLOAD_NOT_READY` without contacting R2 and may query `GET /api/v1/downloads/{download_id}` again. The exact R2 URL representation (SigV4 URL vs opaque Worker-resolved reference), URL host allow-list, and optional required-header policy still need Backend/Cloudflare approval (IA-11). The client does not infer URL expiry from generic HTTP status.
+- **Verification:** Current standalone net48 x64 Actions run [49146250038](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/actions/runs/49146250038) passed **TOTAL=111 PASS=111 FAIL=0 SKIP=0** on parser/download code through `3d0e206`; it includes D-01..D-21, including deferred signing, same-download GET renewal, generic HTTP failure handling and unknown-state fail-closed behavior. EPLAN 2022.0.3 integration remains untested on this runner.
 - **Standalone test evidence:** the Windows net48 x64 harness includes 25 strict manifest parser cases (plus S-20 ZIP entry binding) and D-01..D-21 download cases; latest run `49146250038` passed 111/111. EPLAN 2022.0.3 integration remains a separate unrun probe.
 
 ### Parser conformance limits
