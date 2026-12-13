@@ -750,6 +750,21 @@ namespace Oumijia.CatalogClient.Tests
                 ready.IdempotencyKey == pending.IdempotencyKey && deferredResult.Sha256 == mock.EdzSha &&
                 mock.LastIdempotencyKey == "idem-deferred-01" && mock.R2Requests == r2BeforeDeferred + 1);
 
+                        // D-21 unknown API states fail closed even when a URL is present.
+            DownloadAuthorization unknownState = Auth(mock);
+            unknownState.State = "UNKNOWN";
+            int beforeUnknownStateR2 = mock.R2Requests;
+            Exception unknownStateError = null;
+            try
+            {
+                downloader.DownloadAsync(unknownState, folder, "unknown-state.edz", null, null, CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { unknownStateError = ex; }
+            Check("D-21", "unrecognized download state cannot reach R2",
+                "DOWNLOAD_NOT_READY, no R2 request",
+                ErrorCode(unknownStateError) + ", R2 delta=" + (mock.R2Requests - beforeUnknownStateR2),
+                ErrorCode(unknownStateError) == "DOWNLOAD_NOT_READY" && mock.R2Requests == beforeUnknownStateR2);
+
             // D-10 redirect blocked.
             mock.DownloadScript.Clear(); mock.DownloadScript.Enqueue("redirect");
             Exception redirectError = null;

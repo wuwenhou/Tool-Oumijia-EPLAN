@@ -292,8 +292,8 @@ namespace Oumijia.CatalogClient
                     TryDelete(part);
                     throw new CatalogException("RESERVATION_EXPIRED", "The download reservation has expired; a new authorization is required.");
                 }
-                if (authorization.State == "RESERVED" && String.IsNullOrEmpty(authorization.DownloadUrl))
-                    throw new CatalogException("DOWNLOAD_NOT_READY", "The download reservation is not yet in DOWNLOADING state.");
+                if (!String.Equals(authorization.State, "DOWNLOADING", StringComparison.Ordinal))
+                    throw new CatalogException("DOWNLOAD_NOT_READY", "The download is not in DOWNLOADING state.");
                 if (String.IsNullOrEmpty(authorization.DownloadUrl))
                     throw new CatalogException("DOWNLOAD_URL_MISSING", "The signed download URL is missing.");
                 if (authorization.DownloadUrlExpiresAtUtc == DateTime.MinValue)
