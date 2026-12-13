@@ -39,6 +39,7 @@ namespace Oumijia.CatalogClient.Tests
         public string LastActivationBody;
         public string LastAuthorizationBody;
         public bool RejectAuthorizeAsReservationExpired;
+        public bool DeferUrlSigning;
 
         public byte[] SnapshotManifestBytes;
         public Dictionary<string, byte[]> SnapshotShards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -123,6 +124,17 @@ namespace Oumijia.CatalogClient.Tests
                 }
                 DownloadReservationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
                 LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
+                if (DeferUrlSigning)
+                {
+                    WriteJson(context, 202, new Dictionary<string, object>
+                    {
+                        ["download_id"] = DownloadId,
+                        ["state"] = "RESERVED",
+                        ["expires_at"] = DownloadReservationExpiresAtUtc.ToString("o"),
+                        ["url"] = null
+                    });
+                    return;
+                }
                 WriteJson(context, 201, DownloadResponse("DOWNLOADING"));
                 return;
             }

@@ -142,7 +142,7 @@ Consumed fields from Backend API DTO §6: `version_id`, `Idempotency-Key` header
 - **Expiry:** The client models two independent timestamps: reservation `expires_at` and signed-URL `url_expires_at`. It creates a download with `POST /api/v1/downloads` and an `Idempotency-Key` header, then renews only by `GET /api/v1/downloads/{download_id}` while the reservation remains `RESERVED`; renewal retains the same `download_id` and does not extend reservation expiry. Generic R2 HTTP `403`/`404`/`410` do not by themselves trigger renewal. `410 RESERVATION_EXPIRED` is terminal: do not reuse the old download or idempotency key.
 - **URL policy:** HTTPS only (loopback HTTP in tests), exact host allow-list, no userinfo/fragment, redirects blocked by default, no cross-origin credential forwarding.
 - **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
-- **Not ready:** The exact R2 URL representation (SigV4 URL vs opaque Worker-resolved reference), URL host allow-list, TTL policy, and whether any additional required headers are permitted still need Backend/Cloudflare approval (IA-11). The client does not infer URL expiry from generic HTTP status.
+- **Not ready:** A `202 RESERVED` response with `url: null` is not downloadable; the client returns `DOWNLOAD_NOT_READY` without contacting R2 and may query `GET /api/v1/downloads/{download_id}` again. The exact R2 URL representation (SigV4 URL vs opaque Worker-resolved reference), URL host allow-list, and optional required-header policy still need Backend/Cloudflare approval (IA-11). The client does not infer URL expiry from generic HTTP status.
 
 ### Parser conformance limits
 

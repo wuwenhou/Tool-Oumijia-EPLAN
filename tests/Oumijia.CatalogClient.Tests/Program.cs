@@ -716,6 +716,40 @@ namespace Oumijia.CatalogClient.Tests
             Check("D-18", "Worker 410 RESERVATION_EXPIRED is surfaced as a terminal error code",
                 "RESERVATION_EXPIRED", ErrorCode(workerExpired), ErrorCode(workerExpired) == "RESERVATION_EXPIRED");
 
+            // D-19/D-20 deferred signing returns 202 RESERVED and is completed through GET on the same ID.
+            mock.DeferUrlSigning = true;
+            int r2BeforeDeferred = mock.R2Requests;
+            DownloadAuthorization pending = null;
+            DownloadAuthorization ready = null;
+            int pendingErrorBefore = mock.R2Requests;
+            Exception notReady = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    pending = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-deferred-01");
+                    try
+                    {
+                        downloader.DownloadAsync(pending, folder, "deferred.edz", null, null, CancellationToken.None).GetAwaiter().GetResult();
+                    }
+                    catch (Exception ex) { notReady = ex; }
+                    ready = worker.GetDownloadAuthorization(mock.SessionToken, pending);
+                }
+            }
+            finally { mock.DeferUrlSigning = false; }
+            Check("D-19", "202 RESERVED does not start R2 download before a signed URL exists",
+                "DOWNLOAD_NOT_READY, no R2 request",
+                ErrorCode(notReady) + ", R2 delta=" + (mock.R2Requests - pendingErrorBefore),
+                pending != null && pending.State == "RESERVED" && ErrorCode(notReady) == "DOWNLOAD_NOT_READY" &&
+                mock.R2Requests == pendingErrorBefore);
+            R2DownloadResult deferredResult = downloader.DownloadAsync(ready, folder, "deferred-ready.edz", null, null, CancellationToken.None).GetAwaiter().GetResult();
+            Check("D-20", "GET /downloads/{download_id} completes deferred signing for same ID",
+                "same download_id, DOWNLOADING, verified content",
+                "same=" + (pending != null && ready.DownloadId == pending.DownloadId) + " state=" + ready.State,
+                pending != null && ready.DownloadId == pending.DownloadId && ready.State == "DOWNLOADING" &&
+                ready.IdempotencyKey == pending.IdempotencyKey && deferredResult.Sha256 == mock.EdzSha &&
+                mock.LastIdempotencyKey == "idem-deferred-01" && mock.R2Requests == r2BeforeDeferred + 1);
+
             // D-10 redirect blocked.
             mock.DownloadScript.Clear(); mock.DownloadScript.Enqueue("redirect");
             Exception redirectError = null;
