@@ -90,7 +90,8 @@ namespace Oumijia.CatalogClient
 
     /// <summary>
     /// Customer flow: one OUMIJIA License Key only. The license key is transient; only the short-lived
-    /// session token is retained (DPAPI). Request/response field names are DRAFT pending Backend #5.
+    /// session token is retained (DPAPI). Consumes the Backend API DTO §6 candidate; no Worker route is
+    /// enabled and the cross-workstream DTO remains DRAFT / NOT FROZEN.
     /// </summary>
     public sealed class WorkerClient : IDisposable
     {

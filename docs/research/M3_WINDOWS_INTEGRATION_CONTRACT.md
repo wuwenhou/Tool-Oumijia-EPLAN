@@ -135,7 +135,7 @@ Note: `filename_key_v1` keeps `đ` (it does not map to `d`). Diacritic-insensiti
 
 ## 6. Download DTO consumption
 
-Consumed fields from Backend API DTO §6: `version_id`, `Idempotency-Key` header, `download_id`, `state`, reservation `expires_at`, `url`, signed-URL `url_expires_at`, `expected_sha256`, `expected_size_bytes`, optional `content_disposition_filename`, bearer `session_token`; activation inputs `license_key`, `device_id`, `client_version`.
+Consumed fields from the Backend API DTO §6 candidate (NOT FROZEN): `version_id`, `Idempotency-Key` header, `download_id`, `state`, reservation `expires_at`, `url`, signed-URL `url_expires_at`, `expected_sha256`, `expected_size_bytes`, optional `content_disposition_filename`, bearer `session_token`; activation inputs `license_key`, `device_id`, `client_version`.
 
 - **URL is memory-only.** It is never written to SQLite, history, logs, telemetry, crash reports or UI. `Redaction.RedactUrl` keeps scheme/host/path; exceptions never include it.
 - **Persistent opaque IDs:** `version_id` and `download_id` may be stored as opaque strings; the signed URL may not. Session token is DPAPI-stored; License Key is transient and never stored.
@@ -143,6 +143,7 @@ Consumed fields from Backend API DTO §6: `version_id`, `Idempotency-Key` header
 - **URL policy:** HTTPS only (loopback HTTP in tests), exact host allow-list, no userinfo/fragment, redirects blocked by default, no cross-origin credential forwarding.
 - **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
 - **Not ready:** A `202 RESERVED` response with `url: null` is not downloadable; the client returns `DOWNLOAD_NOT_READY` without contacting R2 and may query `GET /api/v1/downloads/{download_id}` again. The exact R2 URL representation (SigV4 URL vs opaque Worker-resolved reference), URL host allow-list, and optional required-header policy still need Backend/Cloudflare approval (IA-11). The client does not infer URL expiry from generic HTTP status.
+- **Standalone test evidence:** the Windows net48 x64 harness includes 25 strict manifest parser cases (plus S-20 ZIP entry binding) and D-01..D-21 download cases; latest run `49146250038` passed 111/111. EPLAN 2022.0.3 integration remains a separate unrun probe.
 
 ### Parser conformance limits
 
