@@ -83,7 +83,7 @@ Implementation status: **implemented** in `SqliteCatalogProvider.BaseSchema`; th
 - **Shard `sha256`:** lowercase 64-hex SHA-256 of the exact served shard payload bytes.
 - **Shard `size_bytes`:** exact served payload byte length.
 - **Shard `row_count`:** rows in `catalog_records` inside the decoded SQLite shard.
-- **`payload_ref`:** opaque API path/id; never an R2 key or signed URL.
+- **`payload_ref`:** opaque API path/id; never an R2 key, signed URL or numeric-only sequence token. Windows and Cloudflare parser candidates reject numeric-only values.
 - **Strings:** opaque IDs are not normalized; no HTML escaping; duplicate keys and unknown properties are rejected by the final parser.
 
 Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies the trusted SHA-256 over exact bytes before strict UTF-8 decoding or parsing. It rejects duplicate (including Unicode-escaped equivalent), unknown and missing properties; enforces exact field types, integer-only canonical numbers, fixed property order, compact JSON, UTC-second timestamps, total sums, schema version 3, and provisional 2 MiB / 2,048-shard limits. The parser implementation and tests remain isolated from Tool runtime and installer. Nineteen new malformed/canonical manifest regression cases were added to the standalone test harness; this commit's full build/test run is still pending, so no new PASS is claimed.

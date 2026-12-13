@@ -300,8 +300,9 @@ namespace Oumijia.CatalogClient
                     throw new CatalogException("CODEC_UNSUPPORTED", "Only zip-deflate is the wire candidate; raw deflate is legacy/test-only.");
                 string payloadRef = RequiredString(shard, "payload_ref", 512);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(payloadRef, "^[A-Za-z0-9._~:/-]{1,512}$") ||
+                    System.Text.RegularExpressions.Regex.IsMatch(payloadRef, "^[0-9]+$") ||
                     payloadRef.Contains("://") || payloadRef.IndexOfAny(new[] { '?', '#' }) >= 0)
-                    throw new CatalogException("MANIFEST_INVALID", "payload_ref must be an opaque API reference, not a URL, query or fragment.");
+                    throw new CatalogException("MANIFEST_INVALID", "payload_ref must be an opaque API reference, not a numeric sequence or URL/query/fragment.");
 
                 try { sumRows = checked(sumRows + rows); sumBytes = checked(sumBytes + size); }
                 catch (OverflowException) { throw new CatalogException("MANIFEST_INVALID", "Shard totals exceed Int64 bounds."); }

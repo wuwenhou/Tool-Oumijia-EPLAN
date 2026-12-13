@@ -282,6 +282,10 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P13", "non-canonical root property order rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(reordered)), ManifestParseError(Utf8(reordered)) == "MANIFEST_INVALID");
 
+            string numericPayloadRef = valid.Replace("\"payload_ref\":\"opaque-snapshot-shard-00000\"", "\"payload_ref\":\"0\"");
+            Check("S-P21", "numeric-only payload_ref rejected as non-opaque", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(numericPayloadRef)), ManifestParseError(Utf8(numericPayloadRef)) == "MANIFEST_INVALID");
+
             string nested = valid.Replace(",\"shards\":[", ",\"unexpected\":" + new string('[', 40) + "0" + new string(']', 40) + ",\"shards\":[");
             Check("S-P14", "excessive JSON nesting rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(nested)), ManifestParseError(Utf8(nested)) == "MANIFEST_INVALID");
@@ -324,7 +328,7 @@ namespace Oumijia.CatalogClient.Tests
                 shards.Add(MakeShardDb(i, start, shardRows[i], out rows, out sha, out size));
                 hashes.Add(sha); sizes.Add(size);
                 start += shardRows[i];
-                mock.SnapshotShards[i.ToString()] = shards[i];
+                mock.SnapshotShards[SnapshotPayloadRef(i)] = shards[i];
             }
             byte[] manifest = BuildManifest(shardRows, hashes.ToArray(), sizes.ToArray(), "1.0.0.0", "3");
             mock.SnapshotManifestBytes = manifest;
@@ -355,9 +359,9 @@ namespace Oumijia.CatalogClient.Tests
 
             // S-03 shard hash mismatch.
             string active3 = NewActiveDb("active-shard.db");
-            mock.SnapshotShards["1"] = new byte[] { 1, 2, 3 };
+            mock.SnapshotShards[SnapshotPayloadRef(1)] = new byte[] { 1, 2, 3 };
             SnapshotApplyResult badShard = ApplySnapshot(mock, manifest, "1.0.0.0", active3);
-            mock.SnapshotShards["1"] = shards[1];
+            mock.SnapshotShards[SnapshotPayloadRef(1)] = shards[1];
             Check("S-03", "shard SHA-256/size mismatch fails closed",
                 "SHARD_HASH_MISMATCH + active unchanged", badShard.ErrorCode + " rows=" + CountActive(active3),
                 badShard.ErrorCode == "SHARD_HASH_MISMATCH" && CountActive(active3) == 1);
@@ -365,7 +369,7 @@ namespace Oumijia.CatalogClient.Tests
             // S-04 shard is not a valid SQLite DB (hash is correct for the payload).
             string active4 = NewActiveDb("active-integrity.db");
             byte[] notSqlite = Zip("shard-00001.sqlite", Encoding.UTF8.GetBytes("this is not a sqlite database at all"));
-            mock.SnapshotShards["1"] = notSqlite;
+            mock.SnapshotShards[SnapshotPayloadRef(1)] = notSqlite;
             byte[] manifestCorrupt = BuildManifest(shardRows, new[] { hashes[0], MockWorker.Sha256Hex(notSqlite) },
                 new[] { sizes[0], notSqlite.Length }, "1.0.0.0", "3");
             SnapshotApplyResult badIntegrity = ApplySnapshot(mock, manifestCorrupt, "1.0.0.0", active4);
@@ -487,8 +491,8 @@ namespace Oumijia.CatalogClient.Tests
             // S-17 shard boundary overlap (disjoint record_id ranges are required).
             string active17 = NewActiveDb("active-boundary.db");
             long r0, r1; string h0, h1; long z0, z1;
-            mock.SnapshotShards["0"] = MakeShardDbFromIds(0, new[] { "A-1", "A-3" }, out r0, out h0, out z0);
-            mock.SnapshotShards["1"] = MakeShardDbFromIds(1, new[] { "A-2", "A-4" }, out r1, out h1, out z1);
+            mock.SnapshotShards[SnapshotPayloadRef(0)] = MakeShardDbFromIds(0, new[] { "A-1", "A-3" }, out r0, out h0, out z0);
+            mock.SnapshotShards[SnapshotPayloadRef(1)] = MakeShardDbFromIds(1, new[] { "A-2", "A-4" }, out r1, out h1, out z1);
             byte[] manifest17 = BuildManifest(new[] { (int)r0, (int)r1 }, new[] { h0, h1 }, new[] { z0, z1 }, "1.0.0.0", "3");
             SnapshotApplyResult overlap = ApplySnapshot(mock, manifest17, "1.0.0.0", active17);
             Check("S-17", "overlapping shard record_id ranges rejected",
@@ -502,7 +506,7 @@ namespace Oumijia.CatalogClient.Tests
             byte[] zip18 = MakeShardDb(0, 0, 3, out r18, out h18, out z18);
             byte[] raw18 = UnzipSingle(zip18);
             byte[] def18 = Deflate(raw18);
-            mock.SnapshotShards["0"] = def18;
+            mock.SnapshotShards[SnapshotPayloadRef(0)] = def18;
             byte[] manifest18 = BuildManifest(new[] { (int)r18 }, new[] { MockWorker.Sha256Hex(def18) },
                 new[] { (long)def18.Length }, "1.0.0.0", "3", codec: "deflate");
             SnapshotApplyResult legacy = ApplySnapshot(mock, manifest18, "1.0.0.0", active18);
@@ -515,11 +519,11 @@ namespace Oumijia.CatalogClient.Tests
             long rows20; string sha20; long size20;
             byte[] validZip20 = MakeShardDb(0, 0, 3, out rows20, out sha20, out size20);
             byte[] wrongEntry20 = Zip("shard-00001.sqlite", UnzipSingle(validZip20));
-            mock.SnapshotShards["0"] = wrongEntry20;
+            mock.SnapshotShards[SnapshotPayloadRef(0)] = wrongEntry20;
             byte[] manifest20 = BuildManifest(new[] { (int)rows20 }, new[] { MockWorker.Sha256Hex(wrongEntry20) },
                 new[] { (long)wrongEntry20.Length }, "1.0.0.0", "3");
             SnapshotApplyResult wrongZipName = ApplySnapshot(mock, manifest20, "1.0.0.0", active20);
-            mock.SnapshotShards["0"] = validZip20;
+            mock.SnapshotShards[SnapshotPayloadRef(0)] = validZip20;
             Check("S-20", "ZIP entry name must match manifest shard number",
                 "ZIP_ENTRY_NAME_MISMATCH + active unchanged",
                 wrongZipName.ErrorCode + " rows=" + CountActive(active20),
@@ -743,6 +747,11 @@ namespace Oumijia.CatalogClient.Tests
             return new SnapshotBootstrapper().Apply(Descriptor(manifestBytes), new MockSnapshotTransport(mock), Options(active, clientVersion), CancellationToken.None);
         }
 
+        private static string SnapshotPayloadRef(int shardNumber)
+        {
+            return "opaque-snapshot-shard-" + shardNumber.ToString("D5", CultureInfo.InvariantCulture);
+        }
+
         private static byte[] BuildManifest(int[] shardRows, string[] shas, long[] sizes, string minClient, string schema,
             string codec = "zip-deflate", long? totalOverride = null)
         {
@@ -767,7 +776,7 @@ namespace Oumijia.CatalogClient.Tests
                 b.Append(",\"size_bytes\":").Append(sizes[i].ToString(CultureInfo.InvariantCulture));
                 b.Append(",\"row_count\":").Append(shardRows[i].ToString(CultureInfo.InvariantCulture));
                 b.Append(",\"codec\":\"").Append(codec).Append('"');
-                b.Append(",\"payload_ref\":\"").Append(i.ToString(CultureInfo.InvariantCulture)).Append("\"}");
+                b.Append(",\"payload_ref\":\"").Append(SnapshotPayloadRef(i)).Append("\"}");
             }
             b.Append("]}");
             return Encoding.UTF8.GetBytes(b.ToString());
