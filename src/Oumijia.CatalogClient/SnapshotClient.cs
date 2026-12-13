@@ -24,6 +24,164 @@ namespace Oumijia.CatalogClient
         public string PayloadRef { get; set; }
     }
 
+
+    internal sealed class SnapshotManifestJsonScanner
+    {
+        private const int MaxDepth = 32;
+        private readonly string _source;
+        private readonly JavaScriptSerializer _serializer = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024, RecursionLimit = 32 };
+        private int _position;
+        public List<string> RootProperties { get; private set; }
+        public List<List<string>> ShardPropertySets { get; private set; }
+
+        public SnapshotManifestJsonScanner(string source)
+        {
+            _source = source ?? throw new ArgumentNullException("source");
+            ShardPropertySets = new List<List<string>>();
+        }
+
+        public void Validate()
+        {
+            ParseValue(0);
+            if (_position != _source.Length) Fail("Manifest contains trailing JSON content.");
+        }
+
+        private void ParseValue(int depth)
+        {
+            if (depth > MaxDepth) Fail("Manifest JSON exceeds the maximum nesting depth.");
+            char c = Peek();
+            if (c == '"') { ParseStringToken(); return; }
+            if (c == '{') { ParseObject(depth); return; }
+            if (c == '[') { ParseArray(depth); return; }
+            if (c == '-' || (c >= '0' && c <= '9')) { ParseInteger(); return; }
+            if (MatchLiteral("true") || MatchLiteral("false") || MatchLiteral("null")) return;
+            Fail("Manifest contains invalid JSON value syntax.");
+        }
+
+        private void ParseObject(int depth)
+        {
+            Expect('{');
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var ordered = new List<string>();
+            if (Peek() == '}') { Expect('}'); CaptureObjectOrder(depth, ordered); return; }
+            while (true)
+            {
+                if (Peek() != '"') Fail("Manifest object property name must be a JSON string.");
+                string key = DecodeString(ParseStringToken());
+                if (!seen.Add(key)) Fail("Manifest contains duplicate property: " + key + ".");
+                ordered.Add(key);
+                Expect(':');
+                ParseValue(depth + 1);
+                if (Peek() == '}') { Expect('}'); CaptureObjectOrder(depth, ordered); return; }
+                Expect(',');
+            }
+        }
+
+        private void CaptureObjectOrder(int depth, List<string> ordered)
+        {
+            if (depth == 0) RootProperties = ordered;
+            else if (depth == 2) ShardPropertySets.Add(ordered);
+        }
+
+        private void ParseArray(int depth)
+        {
+            Expect('[');
+            if (Peek() == ']') { Expect(']'); return; }
+            while (true)
+            {
+                ParseValue(depth + 1);
+                if (Peek() == ']') { Expect(']'); return; }
+                Expect(',');
+            }
+        }
+
+        private void ParseInteger()
+        {
+            int start = _position;
+            if (Peek() == '-') _position++;
+            if (_position >= _source.Length) Fail("Manifest contains an invalid JSON number.");
+            if (_source[_position] == '0')
+            {
+                _position++;
+                if (_position < _source.Length && _source[_position] >= '0' && _source[_position] <= '9')
+                    Fail("Manifest contains a non-canonical JSON integer.");
+            }
+            else
+            {
+                if (_source[_position] < '1' || _source[_position] > '9') Fail("Manifest contains an invalid JSON number.");
+                while (_position < _source.Length && _source[_position] >= '0' && _source[_position] <= '9') _position++;
+            }
+            if (_position < _source.Length && (_source[_position] == '.' || _source[_position] == 'e' || _source[_position] == 'E'))
+                Fail("Manifest numeric fields must use integer notation (no fractions or exponents).");
+            if (_position == start) Fail("Manifest contains an invalid JSON number.");
+        }
+
+        private string ParseStringToken()
+        {
+            int start = _position;
+            Expect('"');
+            while (_position < _source.Length)
+            {
+                char c = _source[_position++];
+                if (c == '"') return _source.Substring(start, _position - start);
+                if (c < 0x20) Fail("Manifest contains an unescaped control character in a JSON string.");
+                if (c == '\\')
+                {
+                    if (_position >= _source.Length) Fail("Manifest contains an incomplete JSON escape.");
+                    char escape = _source[_position++];
+                    if (escape == 'u')
+                    {
+                        for (int i = 0; i < 4; i++)
+                        {
+                            if (_position >= _source.Length || !IsHex(_source[_position])) Fail("Manifest contains an invalid Unicode escape.");
+                            _position++;
+                        }
+                    }
+                    else if (escape != '"' && escape != '\\' && escape != '/' &&
+                             escape != 'b' && escape != 'f' && escape != 'n' && escape != 'r' && escape != 't')
+                        Fail("Manifest contains an invalid JSON escape.");
+                }
+            }
+            Fail("Manifest contains an unterminated JSON string.");
+            return null;
+        }
+
+        private string DecodeString(string token)
+        {
+            try { return _serializer.Deserialize<string>(token); }
+            catch { Fail("Manifest contains an invalid JSON property name."); return null; }
+        }
+
+        private bool MatchLiteral(string literal)
+        {
+            if (_position + literal.Length > _source.Length) return false;
+            if (String.CompareOrdinal(_source, _position, literal, 0, literal.Length) != 0) return false;
+            _position += literal.Length;
+            return true;
+        }
+
+        private char Peek()
+        {
+            if (_position >= _source.Length) Fail("Manifest contains incomplete JSON.");
+            char c = _source[_position];
+            if (Char.IsWhiteSpace(c)) Fail("Manifest must be compact JSON without insignificant whitespace.");
+            return c;
+        }
+
+        private void Expect(char expected)
+        {
+            if (Peek() != expected) Fail("Manifest contains invalid JSON syntax; expected '" + expected + "'.");
+            _position++;
+        }
+
+        private static bool IsHex(char c)
+        {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        }
+
+        private static void Fail(string message) { throw new CatalogException("MANIFEST_INVALID", message); }
+    }
+
     public sealed class SnapshotManifest
     {
         public string SchemaVersion { get; set; }
@@ -38,55 +196,244 @@ namespace Oumijia.CatalogClient
         public string DataWatermark { get; set; }
         public List<SnapshotShard> Shards { get; set; }
 
-        public static SnapshotManifest Parse(byte[] jsonBytes)
+        public const int MaxManifestBytes = 2 * 1024 * 1024;
+        public const int MaxShardCount = 2048;
+        public const int MaxJsonNestingDepth = 32;
+
+        public static SnapshotManifest Parse(byte[] jsonBytes, string expectedManifestSha256)
         {
-            var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-            var root = (Dictionary<string, object>)serializer.DeserializeObject(Encoding.UTF8.GetString(jsonBytes));
+            if (jsonBytes == null) throw new ArgumentNullException("jsonBytes");
+            if (jsonBytes.Length > MaxManifestBytes)
+                throw new CatalogException("MANIFEST_TOO_LARGE", "Manifest exceeds the 2 MiB candidate limit.");
+            if (!IsLowerSha256(expectedManifestSha256))
+                throw new CatalogException("MANIFEST_HASH_INVALID", "Trusted manifest SHA-256 must be 64 lowercase hexadecimal characters.");
+
+            string actualSha;
+            using (var sha = SHA256.Create())
+                actualSha = BitConverter.ToString(sha.ComputeHash(jsonBytes)).Replace("-", "").ToLowerInvariant();
+            if (!String.Equals(actualSha, expectedManifestSha256, StringComparison.Ordinal))
+                throw new CatalogException("MANIFEST_HASH_MISMATCH", "Manifest SHA-256 does not match the exact received bytes.");
+
+            string source;
+            try { source = new UTF8Encoding(false, true).GetString(jsonBytes); }
+            catch (DecoderFallbackException) { throw new CatalogException("MANIFEST_INVALID", "Manifest is not valid UTF-8."); }
+            if (source.Length > 0 && source[0] == '\uFEFF')
+                throw new CatalogException("MANIFEST_INVALID", "Manifest must not contain a UTF-8 BOM.");
+
+            var scanner = new SnapshotManifestJsonScanner(source);
+            scanner.Validate();
+
+            var serializer = new JavaScriptSerializer { MaxJsonLength = MaxManifestBytes, RecursionLimit = MaxJsonNestingDepth };
+            Dictionary<string, object> root;
+            try { root = serializer.DeserializeObject(source) as Dictionary<string, object>; }
+            catch (Exception ex) { throw new CatalogException("MANIFEST_INVALID", "Manifest JSON could not be parsed: " + ex.GetType().Name); }
+            if (root == null) throw new CatalogException("MANIFEST_INVALID", "Manifest root must be an object.");
+
+            string[] rootKeys = {
+                "schema_version", "contract_version", "snapshot_id", "generation",
+                "generated_at_utc", "record_count", "total_bytes", "previous_snapshot_id",
+                "min_client_version", "data_watermark", "shards"
+            };
+            RequireExactKeys(root, rootKeys, "manifest");
+            RequirePropertyOrder(scanner.RootProperties, rootKeys, "manifest");
+
+            long schema = Integer(root, "schema_version", 1, Int32.MaxValue);
+            if (schema != 3) throw new CatalogException("SCHEMA_UNSUPPORTED", "Only snapshot schema version 3 is supported.");
+            long generation = Integer(root, "generation", 1, Int64.MaxValue);
+            long recordCount = Integer(root, "record_count", 0, Int64.MaxValue);
+            long totalBytes = Integer(root, "total_bytes", 0, Int64.MaxValue);
+
+            string contractVersion = RequiredString(root, "contract_version", 48);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(contractVersion, "^[A-Za-z0-9._-]{1,48}$"))
+                throw new CatalogException("MANIFEST_INVALID", "contract_version contains invalid characters.");
+            string snapshotId = RequiredString(root, "snapshot_id", 80);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(snapshotId, "^[A-Za-z0-9_-]{8,80}$"))
+                throw new CatalogException("MANIFEST_INVALID", "snapshot_id has invalid format.");
+            string generatedAt = RequiredString(root, "generated_at_utc", 20);
+            DateTime timestamp;
+            const string timestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
+            if (!DateTime.TryParseExact(generatedAt, timestampFormat, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out timestamp) ||
+                !String.Equals(timestamp.ToString(timestampFormat, CultureInfo.InvariantCulture), generatedAt, StringComparison.Ordinal))
+                throw new CatalogException("MANIFEST_INVALID", "generated_at_utc must be a valid RFC3339 UTC second timestamp ending in Z.");
+
+            string previousSnapshotId = NullableString(root, "previous_snapshot_id", 80);
+            if (previousSnapshotId != null && !System.Text.RegularExpressions.Regex.IsMatch(previousSnapshotId, "^[A-Za-z0-9_-]{8,80}$"))
+                throw new CatalogException("MANIFEST_INVALID", "previous_snapshot_id has invalid format.");
+            string minClientVersion = RequiredString(root, "min_client_version", 64);
+            CatalogClientVersion parsedMin;
+            if (!CatalogClientVersion.TryParse(minClientVersion, out parsedMin))
+                throw new CatalogException("MANIFEST_INVALID", "min_client_version is not canonical MAJOR.MINOR.PATCH.BUILD.");
+            string dataWatermark = RequiredString(root, "data_watermark", 2048);
+            if (!System.Text.RegularExpressions.Regex.IsMatch(dataWatermark, "^[A-Za-z0-9._~-]{16,2048}$") ||
+                System.Text.RegularExpressions.Regex.IsMatch(dataWatermark, "^[0-9]+$"))
+                throw new CatalogException("MANIFEST_INVALID", "data_watermark must be an opaque non-numeric token.");
+
+            object rawShards;
+            if (!root.TryGetValue("shards", out rawShards) || !(rawShards is object[]))
+                throw new CatalogException("MANIFEST_INVALID", "shards must be an array.");
+            object[] shardValues = (object[])rawShards;
+            if (shardValues.Length > MaxShardCount)
+                throw new CatalogException("MANIFEST_INVALID", "shards exceeds the 2,048 descriptor candidate limit.");
+            if (scanner.ShardPropertySets.Count != shardValues.Length)
+                throw new CatalogException("MANIFEST_INVALID", "Shard object structure does not match the shards array.");
+
+            string[] shardKeys = { "number", "sha256", "size_bytes", "row_count", "codec", "payload_ref" };
+            var shards = new List<SnapshotShard>();
+            long sumRows = 0, sumBytes = 0;
+            for (int i = 0; i < shardValues.Length; i++)
+            {
+                Dictionary<string, object> shard = shardValues[i] as Dictionary<string, object>;
+                if (shard == null) throw new CatalogException("MANIFEST_INVALID", "Each shard descriptor must be an object.");
+                RequireExactKeys(shard, shardKeys, "shards[" + i + "]");
+                RequirePropertyOrder(scanner.ShardPropertySets[i], shardKeys, "shards[" + i + "]");
+
+                long number = Integer(shard, "number", 0, Int32.MaxValue);
+                if (number != i) throw new CatalogException("MANIFEST_INVALID", "Shard numbers must be unique and contiguous from zero.");
+                string sha = RequiredString(shard, "sha256", 64);
+                if (!IsLowerSha256(sha)) throw new CatalogException("MANIFEST_INVALID", "Shard SHA-256 must be 64 lowercase hexadecimal characters.");
+                long size = Integer(shard, "size_bytes", 0, Int64.MaxValue);
+                long rows = Integer(shard, "row_count", 0, Int64.MaxValue);
+                string codec = RequiredString(shard, "codec", 32);
+                if (codec != "zip-deflate" && codec != "deflate")
+                    throw new CatalogException("CODEC_UNSUPPORTED", "Only zip-deflate is the wire candidate; raw deflate is legacy/test-only.");
+                string payloadRef = RequiredString(shard, "payload_ref", 512);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(payloadRef, "^[A-Za-z0-9._~:/-]{1,512}$") ||
+                    payloadRef.Contains("://") || payloadRef.IndexOfAny(new[] { '?', '#' }) >= 0)
+                    throw new CatalogException("MANIFEST_INVALID", "payload_ref must be an opaque API reference, not a URL, query or fragment.");
+
+                try { sumRows = checked(sumRows + rows); sumBytes = checked(sumBytes + size); }
+                catch (OverflowException) { throw new CatalogException("MANIFEST_INVALID", "Shard totals exceed Int64 bounds."); }
+                shards.Add(new SnapshotShard { Number = (int)number, Sha256 = sha, SizeBytes = size, RowCount = rows, Codec = codec, PayloadRef = payloadRef });
+            }
+
+            if (sumRows != recordCount) throw new CatalogException("ROW_COUNT_MISMATCH", "record_count must equal the sum of shard row_count values.");
+            if (sumBytes != totalBytes) throw new CatalogException("SIZE_MISMATCH", "total_bytes must equal the sum of shard size_bytes values.");
+
             var manifest = new SnapshotManifest
             {
-                SchemaVersion = Str(root, "schema_version"),
-                ContractVersion = Str(root, "contract_version"),
-                SnapshotId = Str(root, "snapshot_id"),
-                Generation = Str(root, "generation"),
-                GeneratedAtUtc = Str(root, "generated_at_utc"),
-                RecordCount = Long(root, "record_count"),
-                TotalBytes = Long(root, "total_bytes"),
-                PreviousSnapshotId = Str(root, "previous_snapshot_id"),
-                MinClientVersion = Str(root, "min_client_version"),
-                DataWatermark = Str(root, "data_watermark"),
-                Shards = new List<SnapshotShard>()
+                SchemaVersion = schema.ToString(CultureInfo.InvariantCulture),
+                ContractVersion = contractVersion, SnapshotId = snapshotId,
+                Generation = generation.ToString(CultureInfo.InvariantCulture),
+                GeneratedAtUtc = generatedAt, RecordCount = recordCount, TotalBytes = totalBytes,
+                PreviousSnapshotId = previousSnapshotId, MinClientVersion = minClientVersion,
+                DataWatermark = dataWatermark, Shards = shards
             };
-            object rawShards;
-            if (root.TryGetValue("shards", out rawShards) && rawShards is object[])
-            {
-                foreach (object raw in (object[])rawShards)
-                {
-                    var s = (Dictionary<string, object>)raw;
-                    manifest.Shards.Add(new SnapshotShard
-                    {
-                        Number = Int(s, "number"),
-                        Sha256 = Str(s, "sha256"),
-                        SizeBytes = Long(s, "size_bytes"),
-                        RowCount = Long(s, "row_count"),
-                        Codec = Str(s, "codec"),
-                        PayloadRef = Str(s, "payload_ref")
-                    });
-                }
-            }
+            if (!String.Equals(SerializeCanonical(manifest), source, StringComparison.Ordinal))
+                throw new CatalogException("MANIFEST_INVALID", "Manifest bytes do not match the fixed compact JSON property template.");
             return manifest;
         }
 
-        private static string Str(Dictionary<string, object> d, string k)
+        private static void RequireExactKeys(Dictionary<string, object> values, string[] required, string field)
         {
-            object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null;
+            foreach (string key in values.Keys)
+                if (!required.Contains(key, StringComparer.Ordinal))
+                    throw new CatalogException("MANIFEST_INVALID", field + " contains unknown property: " + key + ".");
+            foreach (string key in required)
+                if (!values.ContainsKey(key))
+                    throw new CatalogException("MANIFEST_INVALID", field + " is missing required property: " + key + ".");
         }
-        private static int Int(Dictionary<string, object> d, string k)
+
+        private static void RequirePropertyOrder(List<string> actual, string[] expected, string field)
         {
-            object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToInt32(v, CultureInfo.InvariantCulture) : 0;
+            if (actual == null || actual.Count != expected.Length)
+                throw new CatalogException("MANIFEST_INVALID", field + " has missing or extra properties.");
+            for (int i = 0; i < expected.Length; i++)
+                if (!String.Equals(actual[i], expected[i], StringComparison.Ordinal))
+                    throw new CatalogException("MANIFEST_INVALID", field + " does not use the fixed canonical property order.");
         }
-        private static long Long(Dictionary<string, object> d, string k)
+
+        private static long Integer(Dictionary<string, object> values, string key, long minimum, long maximum)
         {
-            object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToInt64(v, CultureInfo.InvariantCulture) : 0L;
+            object value;
+            if (!values.TryGetValue(key, out value) || (!(value is Int32) && !(value is Int64)))
+                throw new CatalogException("MANIFEST_INVALID", key + " must be a JSON integer.");
+            long number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+            if (number < minimum || number > maximum)
+                throw new CatalogException("MANIFEST_INVALID", key + " is outside the permitted integer range.");
+            return number;
+        }
+
+        private static string RequiredString(Dictionary<string, object> values, string key, int maximumLength)
+        {
+            object value;
+            if (!values.TryGetValue(key, out value) || !(value is string))
+                throw new CatalogException("MANIFEST_INVALID", key + " must be a non-null JSON string.");
+            string text = (string)value;
+            if (text.Length == 0 || text.Length > maximumLength)
+                throw new CatalogException("MANIFEST_INVALID", key + " must be a non-empty string of at most " + maximumLength + " characters.");
+            return text;
+        }
+
+        private static string NullableString(Dictionary<string, object> values, string key, int maximumLength)
+        {
+            object value;
+            if (!values.TryGetValue(key, out value))
+                throw new CatalogException("MANIFEST_INVALID", key + " is missing.");
+            if (value == null) return null;
+            if (!(value is string) || ((string)value).Length == 0 || ((string)value).Length > maximumLength)
+                throw new CatalogException("MANIFEST_INVALID", key + " must be null or a non-empty JSON string of at most " + maximumLength + " characters.");
+            return (string)value;
+        }
+
+        private static bool IsLowerSha256(string value)
+        {
+            if (value == null || value.Length != 64) return false;
+            foreach (char c in value)
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            return true;
+        }
+
+        private static string SerializeCanonical(SnapshotManifest manifest)
+        {
+            var b = new StringBuilder();
+            b.Append("{\"schema_version\":").Append(manifest.SchemaVersion);
+            b.Append(",\"contract_version\":").Append(Quote(manifest.ContractVersion));
+            b.Append(",\"snapshot_id\":").Append(Quote(manifest.SnapshotId));
+            b.Append(",\"generation\":").Append(manifest.Generation);
+            b.Append(",\"generated_at_utc\":").Append(Quote(manifest.GeneratedAtUtc));
+            b.Append(",\"record_count\":").Append(manifest.RecordCount.ToString(CultureInfo.InvariantCulture));
+            b.Append(",\"total_bytes\":").Append(manifest.TotalBytes.ToString(CultureInfo.InvariantCulture));
+            b.Append(",\"previous_snapshot_id\":").Append(manifest.PreviousSnapshotId == null ? "null" : Quote(manifest.PreviousSnapshotId));
+            b.Append(",\"min_client_version\":").Append(Quote(manifest.MinClientVersion));
+            b.Append(",\"data_watermark\":").Append(Quote(manifest.DataWatermark));
+            b.Append(",\"shards\":[");
+            for (int i = 0; i < manifest.Shards.Count; i++)
+            {
+                if (i > 0) b.Append(',');
+                SnapshotShard shard = manifest.Shards[i];
+                b.Append("{\"number\":").Append(shard.Number.ToString(CultureInfo.InvariantCulture));
+                b.Append(",\"sha256\":").Append(Quote(shard.Sha256));
+                b.Append(",\"size_bytes\":").Append(shard.SizeBytes.ToString(CultureInfo.InvariantCulture));
+                b.Append(",\"row_count\":").Append(shard.RowCount.ToString(CultureInfo.InvariantCulture));
+                b.Append(",\"codec\":").Append(Quote(shard.Codec));
+                b.Append(",\"payload_ref\":").Append(Quote(shard.PayloadRef)).Append('}');
+            }
+            b.Append("]}");
+            return b.ToString();
+        }
+
+        private static string Quote(string value)
+        {
+            var b = new StringBuilder("\"");
+            foreach (char c in value)
+            {
+                switch (c)
+                {
+                    case '"': b.Append("\\\""); break;
+                    case '\\': b.Append("\\\\"); break;
+                    case '\b': b.Append("\\b"); break;
+                    case '\f': b.Append("\\f"); break;
+                    case '\n': b.Append("\\n"); break;
+                    case '\r': b.Append("\\r"); break;
+                    case '\t': b.Append("\\t"); break;
+                    default:
+                        if (c < 0x20) b.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        else b.Append(c);
+                        break;
+                }
+            }
+            return b.Append('"').ToString();
         }
     }
 
@@ -441,6 +788,7 @@ namespace Oumijia.CatalogClient
         {
             return new Dictionary<string, IShardCodec>(StringComparer.OrdinalIgnoreCase)
             {
+                ["zip-deflate"] = new ZipShardCodec(),
                 ["zip"] = new ZipShardCodec(),
                 ["deflate"] = new DeflateShardCodec(),
                 ["zstd"] = new ZstdShardCodec()

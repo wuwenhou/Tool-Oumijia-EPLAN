@@ -86,7 +86,7 @@ Implementation status: **implemented** in `SqliteCatalogProvider.BaseSchema`; th
 - **`payload_ref`:** opaque API path/id; never an R2 key or signed URL.
 - **Strings:** opaque IDs are not normalized; no HTML escaping; duplicate keys and unknown properties are rejected by the final parser.
 
-Implementation status: exact-byte hashing is implemented. Duplicate/unknown property rejection is **not yet implemented** in `SnapshotManifest.Parse` (GAP; needs the frozen template).
+Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies the trusted SHA-256 over exact bytes before strict UTF-8 decoding or parsing. It rejects duplicate (including Unicode-escaped equivalent), unknown and missing properties; enforces exact field types, integer-only canonical numbers, fixed property order, compact JSON, UTC-second timestamps, total sums, schema version 3, and provisional 2 MiB / 2,048-shard limits. The parser implementation and tests remain isolated from Tool runtime and installer.
 
 ## 4. Container: ZIP/deflate
 
@@ -144,6 +144,14 @@ Consumed fields (provisional names from the draft): `version_id`, `idempotency_k
 - **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
 - **Not ready:** field names, URL type (SigV4 vs opaque), TTL, host list and required headers need Backend/Cloudflare approval (IA-11).
 
+### Parser conformance limits
+
+- Manifest schema version: 3 only.
+- Maximum manifest bytes: 2 MiB; maximum shard descriptors: 2,048 (provisional defensive limits, not frozen capacity commitments).
+- JSON nesting depth: 32 maximum; UTF-8 is decoded strictly and a BOM is rejected.
+- The external manifest digest is verified before parsing; the parser never hashes a reserialized representation.
+- Wire codec candidate is `zip-deflate` (ZIP method 8, one `shard-NNNNN.sqlite` entry). Raw `deflate` remains available only to the legacy/test path and is not the first-integration wire value.
+
 ## 7. EPLAN checks (EPLAN 2022.0.3 x64, script probe)
 
 | Check | Result | Evidence |
@@ -172,7 +180,7 @@ No PASS is claimed for NOT RUN items.
 
 ## 9. Implementation GAPs
 
-- Manifest parser does not yet reject duplicate/unknown properties.
+- Snapshot parser accepts candidate schema v3, `zip-deflate`, external exact-byte SHA-256 and provisional 2 MiB / 2,048-shard ceilings; these limits and the exact DTO remain subject to Backend/Cloudflare approval.
 - Shard boundary is validated by `record_id` range; the full `(part_key_norm, record_id)` tuple ordering is a local query order, not a shard boundary claim.
 - Download DTO names are provisional; no real Worker/License Server exists.
 - Add-in lifecycle, MSI upgrade/rollback and end-to-end integration remain NOT RUN.

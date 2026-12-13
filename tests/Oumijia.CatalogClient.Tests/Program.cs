@@ -217,8 +217,96 @@ namespace Oumijia.CatalogClient.Tests
         }
 
         // ================================================================ snapshot
+        private static void RunManifestParserTests()
+        {
+            byte[] validBytes = BuildManifest(new[] { 1 }, new[] { new string('a', 64) }, new long[] { 120 }, "1.0.0.0", "3");
+            string valid = Encoding.UTF8.GetString(validBytes);
+            Check("S-P01", "strict canonical manifest accepted", "ACCEPTED",
+                ManifestParseError(validBytes), ManifestParseError(validBytes) == "ACCEPTED");
+
+            string duplicateTop = valid.Replace("\"schema_version\":3,", "\"schema_version\":3,\"schema_version\":3,");
+            Check("S-P02", "duplicate top-level key rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(duplicateTop)), ManifestParseError(Utf8(duplicateTop)) == "MANIFEST_INVALID");
+
+            string duplicateShard = valid.Replace("\"number\":0,", "\"number\":0,\"number\":0,");
+            Check("S-P03", "duplicate shard key rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(duplicateShard)), ManifestParseError(Utf8(duplicateShard)) == "MANIFEST_INVALID");
+
+            string escapedDuplicate = valid.Replace("\"schema_version\":3,", "\"schema_version\":3,\"\\u0073chema_version\":3,");
+            Check("S-P04", "Unicode-escaped equivalent duplicate key rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(escapedDuplicate)), ManifestParseError(Utf8(escapedDuplicate)) == "MANIFEST_INVALID");
+
+            string unknownTop = valid.Replace(",\"shards\":[", ",\"unexpected\":true,\"shards\":[");
+            Check("S-P05", "unknown top-level key rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(unknownTop)), ManifestParseError(Utf8(unknownTop)) == "MANIFEST_INVALID");
+
+            string unknownShard = valid.Replace("\"number\":0,", "\"number\":0,\"unexpected\":true,");
+            Check("S-P06", "unknown shard key rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(unknownShard)), ManifestParseError(Utf8(unknownShard)) == "MANIFEST_INVALID");
+
+            string missingRequired = valid.Replace(",\"generation\":1", "");
+            Check("S-P07", "missing required property rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(missingRequired)), ManifestParseError(Utf8(missingRequired)) == "MANIFEST_INVALID");
+
+            string wrongType = valid.Replace("\"record_count\":1", "\"record_count\":\"1\"");
+            Check("S-P08", "wrong JSON field type rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(wrongType)), ManifestParseError(Utf8(wrongType)) == "MANIFEST_INVALID");
+
+            string fractional = valid.Replace("\"record_count\":1", "\"record_count\":1.5");
+            Check("S-P09", "fractional JSON number rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(fractional)), ManifestParseError(Utf8(fractional)) == "MANIFEST_INVALID");
+
+            string exponent = valid.Replace("\"record_count\":1", "\"record_count\":1e0");
+            Check("S-P10", "exponent JSON number rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(exponent)), ManifestParseError(Utf8(exponent)) == "MANIFEST_INVALID");
+
+            int timestampAt = valid.IndexOf("\"generated_at_utc\":\"", StringComparison.Ordinal);
+            int timestampStart = timestampAt + "\"generated_at_utc\":\"".Length;
+            int timestampEnd = valid.IndexOf('"', timestampStart);
+            string invalidTimestamp = valid.Substring(0, timestampStart) + "2026-13-40T25:61:61Z" + valid.Substring(timestampEnd);
+            Check("S-P11", "invalid timestamp rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(invalidTimestamp)), ManifestParseError(Utf8(invalidTimestamp)) == "MANIFEST_INVALID");
+
+            string trailing = valid + "{}";
+            Check("S-P12", "trailing JSON content rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(trailing)), ManifestParseError(Utf8(trailing)) == "MANIFEST_INVALID");
+
+            string reordered = valid.Replace("\"schema_version\":3,\"contract_version\":", "\"contract_version\":");
+            reordered = reordered.Replace("\"contract_version\":\"m3-snapshot-v1\",", "\"schema_version\":3,\"contract_version\":\"m3-snapshot-v1\",");
+            Check("S-P13", "non-canonical root property order rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(reordered)), ManifestParseError(Utf8(reordered)) == "MANIFEST_INVALID");
+
+            string nested = valid.Replace(",\"shards\":[", ",\"unexpected\":" + new string('[', 40) + "0" + new string(']', 40) + ",\"shards\":[");
+            Check("S-P14", "excessive JSON nesting rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(nested)), ManifestParseError(Utf8(nested)) == "MANIFEST_INVALID");
+
+            byte[] invalidUtf8 = { 0x7b, 0xff, 0x7d };
+            Check("S-P15", "invalid UTF-8 rejected", "MANIFEST_INVALID",
+                ManifestParseError(invalidUtf8), ManifestParseError(invalidUtf8) == "MANIFEST_INVALID");
+
+            Check("S-P16", "trusted exact-byte digest verified before JSON parse", "MANIFEST_HASH_MISMATCH",
+                ManifestParseError(Utf8("{not-json"), new string('0', 64)),
+                ManifestParseError(Utf8("{not-json"), new string('0', 64)) == "MANIFEST_HASH_MISMATCH");
+
+            byte[] overSize = new byte[SnapshotManifest.MaxManifestBytes + 1];
+            Check("S-P17", "manifest over 2 MiB rejected", "MANIFEST_TOO_LARGE",
+                ManifestParseError(overSize), ManifestParseError(overSize) == "MANIFEST_TOO_LARGE");
+
+            byte[] unsupportedSchema = BuildManifest(new[] { 1 }, new[] { new string('a', 64) }, new long[] { 120 }, "1.0.0.0", "4");
+            Check("S-P18", "unsupported snapshot schema rejected by parser", "SCHEMA_UNSUPPORTED",
+                ManifestParseError(unsupportedSchema), ManifestParseError(unsupportedSchema) == "SCHEMA_UNSUPPORTED");
+
+            int[] manyRows = Enumerable.Repeat(1, SnapshotManifest.MaxShardCount + 1).ToArray();
+            string[] manyHashes = Enumerable.Repeat(new string('b', 64), manyRows.Length).ToArray();
+            long[] manySizes = Enumerable.Repeat(120L, manyRows.Length).ToArray();
+            byte[] tooManyShards = BuildManifest(manyRows, manyHashes, manySizes, "1.0.0.0", "3");
+            Check("S-P19", "more than 2,048 shard descriptors rejected", "MANIFEST_INVALID",
+                ManifestParseError(tooManyShards), ManifestParseError(tooManyShards) == "MANIFEST_INVALID");
+        }
+
         private static void RunSnapshotTests(MockWorker mock)
         {
+            RunManifestParserTests();
             int[] shardRows = { 3, 2 };
             var shards = new List<byte[]>();
             var hashes = new List<string>();
@@ -291,10 +379,9 @@ namespace Oumijia.CatalogClient.Tests
             // S-06 total count mismatch.
             string active6 = NewActiveDb("active-total.db");
             byte[] manifestTotal = BuildManifest(shardRows, hashes.ToArray(), sizes.ToArray(), "1.0.0.0", "3", totalOverride: 50);
-            SnapshotApplyResult badTotal = ApplySnapshot(mock, manifestTotal, "1.0.0.0", active6);
-            Check("S-06", "total record count mismatch fails closed",
-                "TOTAL_ROW_COUNT_MISMATCH + active unchanged", badTotal.ErrorCode + " rows=" + CountActive(active6),
-                badTotal.ErrorCode == "TOTAL_ROW_COUNT_MISMATCH" && CountActive(active6) == 1);
+            string totalError = ManifestParseError(manifestTotal);
+            Check("S-06", "manifest record_count must equal shard row_count sum",
+                "ROW_COUNT_MISMATCH", totalError, totalError == "ROW_COUNT_MISMATCH");
 
             // S-07 client version gate (current Tool is UNASSIGNED).
             string active7 = NewActiveDb("active-client.db");
@@ -309,16 +396,16 @@ namespace Oumijia.CatalogClient.Tests
             // S-08 schema unsupported.
             string active8 = NewActiveDb("active-schema.db");
             byte[] manifestSchema = BuildManifest(shardRows, hashes.ToArray(), sizes.ToArray(), "1.0.0.0", "99");
-            SnapshotApplyResult badSchema = ApplySnapshot(mock, manifestSchema, "1.0.0.0");
-            Check("S-08", "unsupported snapshot schema rejected",
-                "SCHEMA_UNSUPPORTED", badSchema.ErrorCode, badSchema.ErrorCode == "SCHEMA_UNSUPPORTED");
+            string badSchema = ManifestParseError(manifestSchema);
+            Check("S-08", "unsupported snapshot schema rejected by strict parser",
+                "SCHEMA_UNSUPPORTED", badSchema, badSchema == "SCHEMA_UNSUPPORTED");
 
             // S-09 zstd codec not verified.
             string active9 = NewActiveDb("active-zstd.db");
             byte[] manifestZstd = BuildManifest(shardRows, hashes.ToArray(), sizes.ToArray(), "1.0.0.0", "3", codec: "zstd");
-            SnapshotApplyResult zstd = ApplySnapshot(mock, manifestZstd, "1.0.0.0");
-            Check("S-09", "zstd is not assumed usable",
-                "ZSTD_CODEC_NOT_VERIFIED", zstd.ErrorCode, zstd.ErrorCode == "ZSTD_CODEC_NOT_VERIFIED");
+            string zstd = ManifestParseError(manifestZstd);
+            Check("S-09", "zstd is rejected by the first-integration wire manifest",
+                "CODEC_UNSUPPORTED", zstd, zstd == "CODEC_UNSUPPORTED");
 
             // S-10 interrupted shard download leaves active usable and cleans staging.
             string active10 = NewActiveDb("active-interrupted.db");
@@ -612,7 +699,7 @@ namespace Oumijia.CatalogClient.Tests
             {
                 ManifestBytes = manifestBytes,
                 ManifestSha256 = MockWorker.Sha256Hex(manifestBytes),
-                Manifest = SnapshotManifest.Parse(manifestBytes)
+                Manifest = SnapshotManifest.Parse(manifestBytes, MockWorker.Sha256Hex(manifestBytes))
             };
         }
 
@@ -634,33 +721,48 @@ namespace Oumijia.CatalogClient.Tests
         }
 
         private static byte[] BuildManifest(int[] shardRows, string[] shas, long[] sizes, string minClient, string schema,
-            string codec = "zip", long? totalOverride = null)
+            string codec = "zip-deflate", long? totalOverride = null)
         {
-            var shards = new List<object>();
+            int schemaNumber = Int32.Parse(schema, CultureInfo.InvariantCulture);
+            var b = new StringBuilder();
+            b.Append("{\"schema_version\":").Append(schemaNumber);
+            b.Append(",\"contract_version\":\"m3-snapshot-v1\"");
+            b.Append(",\"snapshot_id\":\"snapshot_m3_test\"");
+            b.Append(",\"generation\":1");
+            b.Append(",\"generated_at_utc\":\"").Append(DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)).Append('"');
+            b.Append(",\"record_count\":").Append((totalOverride ?? shardRows.Sum()).ToString(CultureInfo.InvariantCulture));
+            b.Append(",\"total_bytes\":").Append(sizes.Sum().ToString(CultureInfo.InvariantCulture));
+            b.Append(",\"previous_snapshot_id\":null");
+            b.Append(",\"min_client_version\":\"").Append(minClient).Append('"');
+            b.Append(",\"data_watermark\":\"opaque-watermark-token-m3-test\"");
+            b.Append(",\"shards\":[");
             for (int i = 0; i < shardRows.Length; i++)
             {
-                shards.Add(new Dictionary<string, object>
-                {
-                    ["number"] = i, ["sha256"] = shas[i], ["size_bytes"] = sizes[i],
-                    ["row_count"] = shardRows[i], ["codec"] = codec, ["payload_ref"] = i.ToString()
-                });
+                if (i > 0) b.Append(',');
+                b.Append("{\"number\":").Append(i.ToString(CultureInfo.InvariantCulture));
+                b.Append(",\"sha256\":\"").Append(shas[i]).Append('"');
+                b.Append(",\"size_bytes\":").Append(sizes[i].ToString(CultureInfo.InvariantCulture));
+                b.Append(",\"row_count\":").Append(shardRows[i].ToString(CultureInfo.InvariantCulture));
+                b.Append(",\"codec\":\"").Append(codec).Append('"');
+                b.Append(",\"payload_ref\":\"").Append(i.ToString(CultureInfo.InvariantCulture)).Append("\"}");
             }
-            var root = new Dictionary<string, object>
-            {
-                ["schema_version"] = schema,
-                ["contract_version"] = "draft-m3",
-                ["snapshot_id"] = "snap-m3-test",
-                ["generation"] = "gen-1",
-                ["generated_at_utc"] = DateTime.UtcNow.ToString("o"),
-                ["record_count"] = totalOverride ?? shardRows.Sum(),
-                ["total_bytes"] = sizes.Sum(),
-                ["previous_snapshot_id"] = null,
-                ["min_client_version"] = minClient,
-                ["data_watermark"] = "wm_opaque_test",
-                ["shards"] = shards.ToArray()
-            };
-            return Encoding.UTF8.GetBytes(Json.Serialize(root));
+            b.Append("]}");
+            return Encoding.UTF8.GetBytes(b.ToString());
         }
+
+        private static string ManifestParseError(byte[] bytes, string expectedSha256 = null)
+        {
+            if (expectedSha256 == null) expectedSha256 = MockWorker.Sha256Hex(bytes);
+            try
+            {
+                SnapshotManifest.Parse(bytes, expectedSha256);
+                return "ACCEPTED";
+            }
+            catch (CatalogException ex) { return ex.ErrorCode; }
+            catch (Exception ex) { return ex.GetType().Name; }
+        }
+
+        private static byte[] Utf8(string value) { return Encoding.UTF8.GetBytes(value); }
 
         private static byte[] MakeShardDb(int shardNumber, int start, int count, out long rows, out string sha, out long size)
         {
