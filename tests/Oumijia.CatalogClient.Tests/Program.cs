@@ -271,8 +271,8 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P12", "trailing JSON content rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(trailing)), ManifestParseError(Utf8(trailing)) == "MANIFEST_INVALID");
 
-            string reordered = valid.Replace("\"schema_version\":3,\"contract_version\":", "\"contract_version\":");
-            reordered = reordered.Replace("\"contract_version\":\"m3-snapshot-v1\",", "\"schema_version\":3,\"contract_version\":\"m3-snapshot-v1\",");
+            string reordered = valid.Replace("\"schema_version\":3,\"contract_version\":\"m3-snapshot-v1\",",
+                "\"contract_version\":\"m3-snapshot-v1\",\"schema_version\":3,");
             Check("S-P13", "non-canonical root property order rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(reordered)), ManifestParseError(Utf8(reordered)) == "MANIFEST_INVALID");
 
