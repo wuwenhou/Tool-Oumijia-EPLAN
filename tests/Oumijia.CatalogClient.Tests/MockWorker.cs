@@ -34,6 +34,8 @@ namespace Oumijia.CatalogClient.Tests
         public int R2Requests;
         public string LastDownloadUrl;
         public string LastIdempotencyKey;
+        public string DownloadId = "download-opaque-1";
+        public DateTime DownloadReservationExpiresAtUtc;
         public string LastActivationBody;
         public string LastAuthorizationBody;
         public bool RejectAuthorizeAsReservationExpired;
@@ -89,7 +91,7 @@ namespace Oumijia.CatalogClient.Tests
                 });
                 return;
             }
-            if (path == "/api/v1/downloads/authorize" && context.Request.HttpMethod == "POST")
+            if (path == "/api/v1/downloads" && context.Request.HttpMethod == "POST")
             {
                 string body = ReadBody(context);
                 LastAuthorizationBody = body;
@@ -97,7 +99,7 @@ namespace Oumijia.CatalogClient.Tests
                 AuthHeaders.Add(context.Request.Headers["Authorization"] ?? "");
                 if (!String.Equals(context.Request.Headers["Authorization"], "Bearer " + SessionToken, StringComparison.Ordinal))
                 {
-                    WriteJson(context, 401, new Dictionary<string, object> { ["error"] = "invalid_session" });
+                    WriteJson(context, 401, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "UNAUTHORIZED" } });
                     return;
                 }
                 if (RejectAuthorizeAsReservationExpired)
@@ -113,19 +115,38 @@ namespace Oumijia.CatalogClient.Tests
                     return;
                 }
                 var parsed = (Dictionary<string, object>)_json.DeserializeObject(body);
-                LastIdempotencyKey = Convert.ToString(parsed["idempotency_key"]);
-                LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
-                WriteJson(context, 200, new Dictionary<string, object>
+                LastIdempotencyKey = context.Request.Headers["Idempotency-Key"];
+                if (String.IsNullOrWhiteSpace(LastIdempotencyKey) || !parsed.ContainsKey("version_id") || parsed.ContainsKey("idempotency_key"))
                 {
-                    ["authorization_id"] = "auth-opaque-1",
-                    ["expires_at"] = DateTime.UtcNow.AddMinutes(15).ToString("o"),
-                    ["url_expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
-                    ["download_url"] = LastDownloadUrl,
-                    ["expected_sha256"] = EdzSha,
-                    ["expected_size_bytes"] = EdzBytes.Length,
-                    ["required_headers"] = new Dictionary<string, object> { ["X-Test-Client"] = "oumijia" },
-                    ["idempotency_key"] = LastIdempotencyKey
-                });
+                    WriteJson(context, 400, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "INVALID_REQUEST" } });
+                    return;
+                }
+                DownloadReservationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+                LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
+                WriteJson(context, 201, DownloadResponse("DOWNLOADING"));
+                return;
+            }
+            if (path.StartsWith("/api/v1/downloads/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
+            {
+                AuthHeaders.Add(context.Request.Headers["Authorization"] ?? "");
+                if (!String.Equals(context.Request.Headers["Authorization"], "Bearer " + SessionToken, StringComparison.Ordinal))
+                {
+                    WriteJson(context, 401, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "UNAUTHORIZED" } });
+                    return;
+                }
+                string downloadId = path.Substring("/api/v1/downloads/".Length);
+                if (!String.Equals(downloadId, DownloadId, StringComparison.Ordinal))
+                {
+                    WriteJson(context, 404, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "NOT_FOUND" } });
+                    return;
+                }
+                if (DownloadReservationExpiresAtUtc <= DateTime.UtcNow)
+                {
+                    WriteJson(context, 410, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "RESERVATION_EXPIRED" } });
+                    return;
+                }
+                LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
+                WriteJson(context, 200, DownloadResponse("DOWNLOADING"));
                 return;
             }
             if (path.StartsWith("/r2/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
@@ -206,6 +227,21 @@ namespace Oumijia.CatalogClient.Tests
             }
             context.Response.StatusCode = 404;
             context.Response.Close();
+        }
+
+        private Dictionary<string, object> DownloadResponse(string state)
+        {
+            return new Dictionary<string, object>
+            {
+                ["download_id"] = DownloadId,
+                ["state"] = state,
+                ["expires_at"] = DownloadReservationExpiresAtUtc.ToString("o"),
+                ["url"] = LastDownloadUrl,
+                ["url_expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
+                ["expected_sha256"] = EdzSha,
+                ["expected_size_bytes"] = EdzBytes.Length,
+                ["content_disposition_filename"] = "example.edz"
+            };
         }
 
         private static string ReadBody(HttpListenerContext context)

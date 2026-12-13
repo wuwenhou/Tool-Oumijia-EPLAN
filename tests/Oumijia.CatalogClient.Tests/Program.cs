@@ -603,14 +603,16 @@ namespace Oumijia.CatalogClient.Tests
                 DownloadAuthorization auth = worker.AuthorizeDownload(session.SessionToken, mock.VersionId, "idem-test-1");
                 Check("D-04", "download request uses opaque version_id only",
                     "version_id present, no sha/telegram", mock.LastAuthorizationBody,
-                    mock.LastAuthorizationBody.Contains(mock.VersionId) && !mock.LastAuthorizationBody.Contains("sha256") && !mock.LastAuthorizationBody.Contains("telegram"));
+                    mock.LastAuthorizationBody.Contains(mock.VersionId) && !mock.LastAuthorizationBody.Contains("sha256") &&
+                    !mock.LastAuthorizationBody.Contains("telegram") && !mock.LastAuthorizationBody.Contains("idempotency_key") &&
+                    mock.LastIdempotencyKey == "idem-test-1");
                 Check("D-05", "authorization DTO carries separate reservation/URL expiries, size/sha and short URL",
                     "fields present", "sha=" + (auth.ExpectedSha256 == mock.EdzSha) + " size=" + (auth.ExpectedSizeBytes == mock.EdzBytes.Length) +
                     " reservationExpiry=" + (auth.ReservationExpiresAtUtc > DateTime.UtcNow) +
                     " urlExpiry=" + (auth.DownloadUrlExpiresAtUtc > DateTime.UtcNow && auth.DownloadUrlExpiresAtUtc < auth.ReservationExpiresAtUtc) +
                     " url=" + (auth.DownloadUrl != null),
                     auth.ExpectedSha256 == mock.EdzSha && auth.ExpectedSizeBytes == mock.EdzBytes.Length && auth.DownloadUrl != null &&
-                    auth.AuthorizationId.Length > 0 && auth.ReservationExpiresAtUtc > DateTime.UtcNow &&
+                    auth.DownloadId == mock.DownloadId && auth.ReservationExpiresAtUtc > DateTime.UtcNow &&
                     auth.DownloadUrlExpiresAtUtc > DateTime.UtcNow && auth.DownloadUrlExpiresAtUtc < auth.ReservationExpiresAtUtc);
             }
 
@@ -652,11 +654,8 @@ namespace Oumijia.CatalogClient.Tests
             Func<DownloadAuthorization> refresh = () =>
             {
                 refreshes++;
-                DownloadAuthorization fresh = Auth(mock);
-                fresh.AuthorizationId = first.AuthorizationId;
-                fresh.IdempotencyKey = first.IdempotencyKey;
-                fresh.ReservationExpiresAtUtc = first.ReservationExpiresAtUtc;
-                return fresh;
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                    return worker.GetDownloadAuthorization(mock.SessionToken, first);
             };
             R2DownloadResult retried = downloader.DownloadAsync(expired, folder, "retry.edz", null, refresh, CancellationToken.None).GetAwaiter().GetResult();
             Check("D-09", "expired URL refreshed only while same reservation remains live",

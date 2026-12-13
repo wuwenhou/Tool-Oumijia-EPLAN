@@ -69,7 +69,8 @@ namespace Oumijia.CatalogClient
 
     public sealed class DownloadAuthorization
     {
-        public string AuthorizationId { get; set; }
+        public string DownloadId { get; set; }
+        public string State { get; set; }
         public DateTime ReservationExpiresAtUtc { get; set; }
         public DateTime DownloadUrlExpiresAtUtc { get; set; }
         public string DownloadUrl { get; set; }       // bearer secret; memory only
@@ -126,41 +127,79 @@ namespace Oumijia.CatalogClient
         {
             if (String.IsNullOrWhiteSpace(sessionToken)) throw new CatalogException("SESSION_REQUIRED", "Session token is required.");
             if (String.IsNullOrWhiteSpace(versionId)) throw new CatalogException("VERSION_ID_REQUIRED", "version_id is required.");
+            string key = String.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : idempotencyKey;
             var body = new Dictionary<string, object>
             {
-                ["version_id"] = versionId,
-                ["idempotency_key"] = idempotencyKey ?? Guid.NewGuid().ToString("N")
+                ["version_id"] = versionId
             };
-            Dictionary<string, object> response = PostJson("/api/v1/downloads/authorize", body,
+            Dictionary<string, object> response = PostJson("/api/v1/downloads", body,
+                new Dictionary<string, string>
+                {
+                    ["Authorization"] = "Bearer " + sessionToken,
+                    ["Idempotency-Key"] = key
+                });
+            return ParseDownloadAuthorization(response, key);
+        }
+
+        /// <summary>
+        /// Retrieves the current state/URL for the same download_id. This is the only
+        /// renewal path: it never creates a second reservation or a new idempotency key.
+        /// </summary>
+        public DownloadAuthorization GetDownloadAuthorization(string sessionToken, DownloadAuthorization current)
+        {
+            if (String.IsNullOrWhiteSpace(sessionToken)) throw new CatalogException("SESSION_REQUIRED", "Session token is required.");
+            if (current == null || String.IsNullOrWhiteSpace(current.DownloadId))
+                throw new CatalogException("DOWNLOAD_ID_REQUIRED", "download_id is required.");
+            string relative = "/api/v1/downloads/" + Uri.EscapeDataString(current.DownloadId);
+            Dictionary<string, object> response = GetJson(relative,
                 new Dictionary<string, string> { ["Authorization"] = "Bearer " + sessionToken });
+            DownloadAuthorization renewed = ParseDownloadAuthorization(response, current.IdempotencyKey);
+            if (!String.Equals(current.DownloadId, renewed.DownloadId, StringComparison.Ordinal))
+                throw new CatalogException("DOWNLOAD_RENEWAL_SCOPE_MISMATCH", "URL refresh returned a different download_id.");
+            return renewed;
+        }
+
+        private static DownloadAuthorization ParseDownloadAuthorization(Dictionary<string, object> response, string idempotencyKey)
+        {
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             object rawHeaders;
             if (response.TryGetValue("required_headers", out rawHeaders) && rawHeaders is Dictionary<string, object>)
                 foreach (var kv in (Dictionary<string, object>)rawHeaders) headers[kv.Key] = Convert.ToString(kv.Value);
             return new DownloadAuthorization
             {
-                AuthorizationId = Str(response, "authorization_id"),
+                DownloadId = Str(response, "download_id"),
+                State = Str(response, "state"),
                 ReservationExpiresAtUtc = Date(response, "expires_at"),
                 DownloadUrlExpiresAtUtc = Date(response, "url_expires_at"),
-                DownloadUrl = Str(response, "download_url"),
+                DownloadUrl = Str(response, "url"),
                 ExpectedSha256 = Str(response, "expected_sha256"),
                 ExpectedSizeBytes = Long(response, "expected_size_bytes"),
                 RequiredHeaders = headers,
-                IdempotencyKey = Str(response, "idempotency_key") ?? idempotencyKey
+                IdempotencyKey = idempotencyKey
             };
         }
 
         private Dictionary<string, object> PostJson(string relative, object body, IDictionary<string, string> headers)
+        {
+            return SendJson(HttpMethod.Post, relative, body, headers);
+        }
+
+        private Dictionary<string, object> GetJson(string relative, IDictionary<string, string> headers)
+        {
+            return SendJson(HttpMethod.Get, relative, null, headers);
+        }
+
+        private Dictionary<string, object> SendJson(HttpMethod method, string relative, object body, IDictionary<string, string> headers)
         {
             Uri baseUri;
             if (!Uri.TryCreate(_options.BaseUrl, UriKind.Absolute, out baseUri))
                 throw new CatalogException("URL_INVALID", "Worker base URL is invalid.");
             Uri uri = CatalogUrlPolicy.Validate(new Uri(baseUri, relative).ToString(), _options.AllowedHosts, _options.AllowLoopbackHttp);
             var serializer = new JavaScriptSerializer();
-            string json = serializer.Serialize(body);
-            using (var request = new HttpRequestMessage(HttpMethod.Post, uri))
+            using (var request = new HttpRequestMessage(method, uri))
             {
-                request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                if (body != null)
+                    request.Content = new StringContent(serializer.Serialize(body), Encoding.UTF8, "application/json");
                 if (headers != null)
                     foreach (var kv in headers) request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
                 using (HttpResponseMessage response = _http.SendAsync(request).GetAwaiter().GetResult())
@@ -253,6 +292,10 @@ namespace Oumijia.CatalogClient
                     TryDelete(part);
                     throw new CatalogException("RESERVATION_EXPIRED", "The download reservation has expired; a new authorization is required.");
                 }
+                if (authorization.State == "RESERVED" && String.IsNullOrEmpty(authorization.DownloadUrl))
+                    throw new CatalogException("DOWNLOAD_NOT_READY", "The download reservation is not yet in DOWNLOADING state.");
+                if (String.IsNullOrEmpty(authorization.DownloadUrl))
+                    throw new CatalogException("DOWNLOAD_URL_MISSING", "The signed download URL is missing.");
                 if (authorization.DownloadUrlExpiresAtUtc == DateTime.MinValue)
                     throw new CatalogException("DOWNLOAD_URL_EXPIRY_MISSING", "Signed URL expiry is missing.");
                 if (authorization.DownloadUrlExpiresAtUtc >= authorization.ReservationExpiresAtUtc)
@@ -348,8 +391,8 @@ namespace Oumijia.CatalogClient
             DateTime now = DateTime.UtcNow;
             if (renewed == null)
                 throw new CatalogException("DOWNLOAD_RENEWAL_INVALID", "The URL renewal response is missing.");
-            if (String.IsNullOrEmpty(current.AuthorizationId) ||
-                !String.Equals(current.AuthorizationId, renewed.AuthorizationId, StringComparison.Ordinal) ||
+            if (String.IsNullOrEmpty(current.DownloadId) ||
+                !String.Equals(current.DownloadId, renewed.DownloadId, StringComparison.Ordinal) ||
                 !String.Equals(current.IdempotencyKey, renewed.IdempotencyKey, StringComparison.Ordinal) ||
                 !String.Equals(current.ExpectedSha256, renewed.ExpectedSha256, StringComparison.OrdinalIgnoreCase) ||
                 current.ExpectedSizeBytes != renewed.ExpectedSizeBytes)
