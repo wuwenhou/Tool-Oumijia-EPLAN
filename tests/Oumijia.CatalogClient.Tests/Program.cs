@@ -260,6 +260,12 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P10", "exponent JSON number rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(exponent)), ManifestParseError(Utf8(exponent)) == "MANIFEST_INVALID");
 
+            string unsafeInteger = valid.Replace("\"total_bytes\":120", "\"total_bytes\":9007199254740992");
+            Check("S-P20", "integer above cross-language safe range rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(unsafeInteger)), ManifestParseError(Utf8(unsafeInteger)) == "MANIFEST_INVALID");
+
+
+
             int timestampAt = valid.IndexOf("\"generated_at_utc\":\"", StringComparison.Ordinal);
             int timestampStart = timestampAt + "\"generated_at_utc\":\"".Length;
             int timestampEnd = valid.IndexOf('"', timestampStart);
@@ -503,6 +509,23 @@ namespace Oumijia.CatalogClient.Tests
             using (var p18 = new SqliteCatalogProvider(active18))
                 Check("S-18", "legacy raw deflate codec accepted", "applied + 3 rows",
                     legacy.Applied + " rows=" + p18.Count(), legacy.Applied && p18.Count() == 3);
+
+            // S-20 ZIP entry must match the shard number from the manifest.
+            string active20 = NewActiveDb("active-zip-entry-name.db");
+            long rows20; string sha20; long size20;
+            byte[] validZip20 = MakeShardDb(0, 0, 3, out rows20, out sha20, out size20);
+            byte[] wrongEntry20 = Zip("shard-00001.sqlite", UnzipSingle(validZip20));
+            mock.SnapshotShards["0"] = wrongEntry20;
+            byte[] manifest20 = BuildManifest(new[] { (int)rows20 }, new[] { MockWorker.Sha256Hex(wrongEntry20) },
+                new[] { (long)wrongEntry20.Length }, "1.0.0.0", "3");
+            SnapshotApplyResult wrongZipName = ApplySnapshot(mock, manifest20, "1.0.0.0", active20);
+            mock.SnapshotShards["0"] = validZip20;
+            Check("S-20", "ZIP entry name must match manifest shard number",
+                "ZIP_ENTRY_NAME_MISMATCH + active unchanged",
+                wrongZipName.ErrorCode + " rows=" + CountActive(active20),
+                wrongZipName.ErrorCode == "ZIP_ENTRY_NAME_MISMATCH" && CountActive(active20) == 1);
+
+
         }
 
         private static byte[] UnzipSingle(byte[] zip)

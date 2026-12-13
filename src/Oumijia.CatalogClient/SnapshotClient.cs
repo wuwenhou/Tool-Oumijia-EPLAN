@@ -199,6 +199,7 @@ namespace Oumijia.CatalogClient
         public const int MaxManifestBytes = 2 * 1024 * 1024;
         public const int MaxShardCount = 2048;
         public const int MaxJsonNestingDepth = 32;
+        public const long MaxSafeJsonInteger = 9007199254740991L;
 
         public static SnapshotManifest Parse(byte[] jsonBytes, string expectedManifestSha256)
         {
@@ -239,9 +240,9 @@ namespace Oumijia.CatalogClient
 
             long schema = Integer(root, "schema_version", 1, Int32.MaxValue);
             if (schema != 3) throw new CatalogException("SCHEMA_UNSUPPORTED", "Only snapshot schema version 3 is supported.");
-            long generation = Integer(root, "generation", 1, Int64.MaxValue);
-            long recordCount = Integer(root, "record_count", 0, Int64.MaxValue);
-            long totalBytes = Integer(root, "total_bytes", 0, Int64.MaxValue);
+            long generation = Integer(root, "generation", 1, MaxSafeJsonInteger);
+            long recordCount = Integer(root, "record_count", 0, MaxSafeJsonInteger);
+            long totalBytes = Integer(root, "total_bytes", 0, MaxSafeJsonInteger);
 
             string contractVersion = RequiredString(root, "contract_version", 48);
             if (!System.Text.RegularExpressions.Regex.IsMatch(contractVersion, "^[A-Za-z0-9._-]{1,48}$"))
@@ -292,8 +293,8 @@ namespace Oumijia.CatalogClient
                 if (number != i) throw new CatalogException("MANIFEST_INVALID", "Shard numbers must be unique and contiguous from zero.");
                 string sha = RequiredString(shard, "sha256", 64);
                 if (!IsLowerSha256(sha)) throw new CatalogException("MANIFEST_INVALID", "Shard SHA-256 must be 64 lowercase hexadecimal characters.");
-                long size = Integer(shard, "size_bytes", 0, Int64.MaxValue);
-                long rows = Integer(shard, "row_count", 0, Int64.MaxValue);
+                long size = Integer(shard, "size_bytes", 0, MaxSafeJsonInteger);
+                long rows = Integer(shard, "row_count", 0, MaxSafeJsonInteger);
                 string codec = RequiredString(shard, "codec", 32);
                 if (codec != "zip-deflate" && codec != "deflate")
                     throw new CatalogException("CODEC_UNSUPPORTED", "Only zip-deflate is the wire candidate; raw deflate is legacy/test-only.");
@@ -480,6 +481,11 @@ namespace Oumijia.CatalogClient
 
         public void Extract(string payloadPath, string destinationPath)
         {
+            Extract(payloadPath, destinationPath, null);
+        }
+
+        public void Extract(string payloadPath, string destinationPath, string expectedEntryName)
+        {
             ValidateLocalHeader(payloadPath);
             using (FileStream input = File.OpenRead(payloadPath))
             using (var archive = new ZipArchive(input, ZipArchiveMode.Read, true))
@@ -492,6 +498,8 @@ namespace Oumijia.CatalogClient
                     throw new CatalogException("ZIP_ENTRY_UNSAFE", "Snapshot shard ZIP entry name must be a plain file name.");
                 if (!name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase))
                     throw new CatalogException("ZIP_ENTRY_UNSAFE", "Snapshot shard ZIP entry must end with .sqlite.");
+                if (!String.IsNullOrEmpty(expectedEntryName) && !String.Equals(name, expectedEntryName, StringComparison.Ordinal))
+                    throw new CatalogException("ZIP_ENTRY_NAME_MISMATCH", "Snapshot shard ZIP entry name does not match the manifest shard number.");
                 using (Stream entryStream = entry.Open())
                 using (FileStream output = File.Create(destinationPath))
                     entryStream.CopyTo(output);
@@ -632,7 +640,16 @@ namespace Oumijia.CatalogClient
                         return Result("SHARD_HASH_MISMATCH", "Shard " + shard.Number + " size/SHA-256 mismatch.");
 
                     IShardCodec codec = Codec(options, shard.Codec);
-                    codec.Extract(payload, shardDb);
+                    var zipCodec = codec as ZipShardCodec;
+                    if (zipCodec != null)
+                    {
+                        string expectedEntryName = "shard-" + shard.Number.ToString("D5", CultureInfo.InvariantCulture) + ".sqlite";
+                        zipCodec.Extract(payload, shardDb, expectedEntryName);
+                    }
+                    else
+                    {
+                        codec.Extract(payload, shardDb);
+                    }
 
                     long shardRows;
                     string shardMinId, shardMaxId;

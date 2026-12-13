@@ -148,7 +148,7 @@ Consumed fields (provisional names from the draft): `version_id`, `idempotency_k
 
 - Manifest schema version: 3 only.
 - Maximum manifest bytes: 2 MiB; maximum shard descriptors: 2,048 (provisional defensive limits, not frozen capacity commitments).
-- JSON nesting depth: 32 maximum; UTF-8 is decoded strictly and a BOM is rejected.
+- JSON nesting depth: 32 maximum; UTF-8 is decoded strictly and a BOM is rejected. Numeric fields also use the cross-language IEEE-754 safe-integer ceiling `9007199254740991` to match TypeScript `Number.isSafeInteger`.
 - The external manifest digest is verified before parsing; the parser never hashes a reserialized representation.
 - Wire codec candidate is `zip-deflate` (ZIP method 8, one `shard-NNNNN.sqlite` entry). Raw `deflate` remains available only to the legacy/test path and is not the first-integration wire value.
 
@@ -180,7 +180,7 @@ No PASS is claimed for NOT RUN items.
 
 ## 9. Implementation GAPs
 
-- `ZipShardCodec` validates ZIP structure, one entry and Deflate method 8, but exact matching of the entry name to the manifest shard number remains to be closed before DTO freeze.
+- `ZipShardCodec` now validates ZIP structure, one entry, Deflate method 8 and exact `shard-NNNNN.sqlite` name against the manifest shard number. Regression case S-20 covers a mismatched entry name.
 - Snapshot parser accepts candidate schema v3, `zip-deflate`, external exact-byte SHA-256 and provisional 2 MiB / 2,048-shard ceilings; these limits and the exact DTO remain subject to Backend/Cloudflare approval.
 - Shard boundary is validated by `record_id` range; the full `(part_key_norm, record_id)` tuple ordering is a local query order, not a shard boundary claim.
 - Download DTO names are provisional; no real Worker/License Server exists.
