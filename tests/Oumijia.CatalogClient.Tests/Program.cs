@@ -538,7 +538,11 @@ namespace Oumijia.CatalogClient.Tests
                 { DataSource = extractedPath18, Mode = SqliteOpenMode.ReadOnly }.ToString()))
             {
                 c18.Open();
-                legacyRows18 = Convert.ToInt64(Scalar(c18, "SELECT count(*) FROM catalog_records"));
+                using (var cmd18 = c18.CreateCommand())
+                {
+                    cmd18.CommandText = "SELECT count(*) FROM catalog_records";
+                    legacyRows18 = Convert.ToInt64(cmd18.ExecuteScalar(), CultureInfo.InvariantCulture);
+                }
             }
             Check("S-18", "legacy raw-deflate helper remains available internally but is not a wire codec",
                 "3 rows extracted", legacyRows18, legacyRows18 == 3);
