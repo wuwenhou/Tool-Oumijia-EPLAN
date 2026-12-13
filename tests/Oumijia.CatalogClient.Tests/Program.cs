@@ -304,6 +304,10 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P24", "aggregate payload bytes above JavaScript safe-integer range rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(unsafeByteTotals)), ManifestParseError(Utf8(unsafeByteTotals)) == "MANIFEST_INVALID");
 
+            string legacyWireCodec = valid.Replace("\"codec\":\"zip-deflate\"", "\"codec\":\"deflate\"");
+            Check("S-P25", "raw deflate codec rejected by strict wire parser", "CODEC_UNSUPPORTED",
+                ManifestParseError(Utf8(legacyWireCodec)), ManifestParseError(Utf8(legacyWireCodec)) == "CODEC_UNSUPPORTED");
+
 
 
             string nested = valid.Replace(",\"shards\":[", ",\"unexpected\":" + new string('[', 40) + "0" + new string(']', 40) + ",\"shards\":[");

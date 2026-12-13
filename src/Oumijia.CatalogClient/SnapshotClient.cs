@@ -482,7 +482,7 @@ namespace Oumijia.CatalogClient
     /// </summary>
     public sealed class ZipShardCodec : IShardCodec
     {
-        public string Name { get { return "zip"; } }
+        public string Name { get { return "zip-deflate"; } }
 
         public void Extract(string payloadPath, string destinationPath)
         {
@@ -811,7 +811,6 @@ namespace Oumijia.CatalogClient
             return new Dictionary<string, IShardCodec>(StringComparer.OrdinalIgnoreCase)
             {
                 ["zip-deflate"] = new ZipShardCodec(),
-                ["zip"] = new ZipShardCodec(),
                 ["zstd"] = new ZstdShardCodec()
             };
         }
