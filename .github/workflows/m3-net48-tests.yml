@@ -1,0 +1,40 @@
+name: M3 Windows net48 Catalog Client Tests
+
+on:
+  push:
+    branches:
+      - agent/m3-windows-catalog-client
+
+permissions:
+  contents: read
+
+jobs:
+  net48-tests:
+    name: Build and run standalone net48 x64 harness
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build standalone net48 x64 test harness
+        shell: pwsh
+        run: |
+          dotnet build tests/Oumijia.CatalogClient.Tests/Oumijia.CatalogClient.Tests.csproj --configuration Release --verbosity minimal
+
+      - name: Run standalone test executable
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE "tests/Oumijia.CatalogClient.Tests/bin/Release/net48/Oumijia.CatalogClient.Tests.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Expected test executable not found: $exe"
+          }
+          & $exe
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
