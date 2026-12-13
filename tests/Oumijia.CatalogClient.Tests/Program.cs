@@ -373,7 +373,7 @@ namespace Oumijia.CatalogClient.Tests
             byte[] manifestCorrupt = BuildManifest(shardRows, new[] { hashes[0], MockWorker.Sha256Hex(notSqlite) },
                 new[] { sizes[0], notSqlite.Length }, "1.0.0.0", "3");
             SnapshotApplyResult badIntegrity = ApplySnapshot(mock, manifestCorrupt, "1.0.0.0", active4);
-            mock.SnapshotShards["1"] = shards[1];
+            mock.SnapshotShards[SnapshotPayloadRef(1)] = shards[1];
             Check("S-04", "invalid SQLite shard fails integrity check",
                 "SHARD_INTEGRITY_FAILED + active unchanged", badIntegrity.ErrorCode + " rows=" + CountActive(active4),
                 badIntegrity.ErrorCode == "SHARD_INTEGRITY_FAILED" && CountActive(active4) == 1);
