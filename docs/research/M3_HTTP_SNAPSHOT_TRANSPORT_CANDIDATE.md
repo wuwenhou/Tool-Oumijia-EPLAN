@@ -84,6 +84,13 @@ The test flow covers:
 
 It also covers fail-closed paths for a mismatched trusted manifest digest, invalid session token and an out-of-allow-list storage host.
 
+Additional storage security checks in the latest harness verify that:
+- the session bearer token is never forwarded to the storage-object request;
+- the exact `required_headers` returned by the resolver are sent to storage;
+- a storage HTTP redirect is not followed, and the redirect target receives no request.
+
+Windows Actions run [49213099851](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/actions/runs/49213099851) passed **131/131 PASS, 0 FAIL, 0 SKIP** on .NET Framework 4.8 x64. The new E2E-06 checks redirect rejection; E2E-01 also asserts bearer isolation and required-header delivery.
+
 ## Contract reconciliation required
 
 The Backend API DTO §8 currently describes snapshot metadata fields directly under the manifest endpoint and shard retrieval by \`snapshot_id + shard_number\`. The Cloudflare wire-manifest candidate instead uses exact canonical manifest bytes, an out-of-band digest, and opaque \`payload_ref\` values.
