@@ -739,6 +739,66 @@ namespace Oumijia.CatalogClient.Tests
                 "version=" + selected.VersionId + " requested=" + requestedVersion +
                     " verified=" + fileVerified + " error=" + ErrorCode(downloadError),
                 requestedVersion && fileVerified && downloadError == null);
+
+            // E2E-03: trusted manifest digest is checked before any shard download.
+            string badDigestDb = Path.Combine(_work, "e2e-bad-digest.db");
+            SqliteCatalogProvider.CreateDatabase(badDigestDb, new CatalogProviderOptions(), true);
+            mock.SnapshotManifestShaOverride = new string('0', 64);
+            int badDigestR2Before = mock.SnapshotR2Requests;
+            SnapshotApplyResult badDigestResult;
+            using (var transport = new HttpSnapshotTransport(new HttpSnapshotTransportOptions
+            {
+                BaseUrl = mock.BaseUrl, ApiAllowedHosts = new[] { "127.0.0.1" },
+                StorageAllowedHosts = new[] { "127.0.0.1" }, SessionToken = mock.SessionToken,
+                ClientVersion = "1.0.0.0", AllowLoopbackHttp = true
+            }))
+                badDigestResult = new SnapshotBootstrapper().ApplyLatest(
+                    transport, Options(badDigestDb, "1.0.0.0"), CancellationToken.None);
+            mock.SnapshotManifestShaOverride = null;
+            Check("E2E-03", "manifest digest mismatch stops before shard transfer",
+                "MANIFEST_HASH_MISMATCH and no shard R2 request",
+                ErrorCode(new CatalogException(badDigestResult.ErrorCode ?? "", badDigestResult.Message ?? "")) +
+                    " R2delta=" + (mock.SnapshotR2Requests - badDigestR2Before),
+                badDigestResult.ErrorCode == "MANIFEST_HASH_MISMATCH" &&
+                    mock.SnapshotR2Requests == badDigestR2Before && CountActive(badDigestDb) == 0);
+
+            // E2E-04: an invalid session cannot fetch a customer snapshot.
+            string unauthorizedDb = Path.Combine(_work, "e2e-unauthorized.db");
+            SqliteCatalogProvider.CreateDatabase(unauthorizedDb, new CatalogProviderOptions(), true);
+            SnapshotApplyResult unauthorizedResult;
+            using (var transport = new HttpSnapshotTransport(new HttpSnapshotTransportOptions
+            {
+                BaseUrl = mock.BaseUrl, ApiAllowedHosts = new[] { "127.0.0.1" },
+                StorageAllowedHosts = new[] { "127.0.0.1" }, SessionToken = "sess-invalid",
+                ClientVersion = "1.0.0.0", AllowLoopbackHttp = true
+            }))
+                unauthorizedResult = new SnapshotBootstrapper().ApplyLatest(
+                    transport, Options(unauthorizedDb, "1.0.0.0"), CancellationToken.None);
+            Check("E2E-04", "snapshot manifest requires a valid session token",
+                "UNAUTHORIZED and empty local catalog",
+                unauthorizedResult.ErrorCode + " rows=" + CountActive(unauthorizedDb),
+                unauthorizedResult.ErrorCode == "UNAUTHORIZED" && CountActive(unauthorizedDb) == 0);
+
+            // E2E-05: a storage URL outside the allow-list is rejected before network access.
+            string badHostDb = Path.Combine(_work, "e2e-bad-host.db");
+            SqliteCatalogProvider.CreateDatabase(badHostDb, new CatalogProviderOptions(), true);
+            mock.SnapshotStorageUrlOverride = "https://evil.example/snapshot-shard";
+            int badHostR2Before = mock.SnapshotR2Requests;
+            SnapshotApplyResult badHostResult;
+            using (var transport = new HttpSnapshotTransport(new HttpSnapshotTransportOptions
+            {
+                BaseUrl = mock.BaseUrl, ApiAllowedHosts = new[] { "127.0.0.1" },
+                StorageAllowedHosts = new[] { "127.0.0.1" }, SessionToken = mock.SessionToken,
+                ClientVersion = "1.0.0.0", AllowLoopbackHttp = true
+            }))
+                badHostResult = new SnapshotBootstrapper().ApplyLatest(
+                    transport, Options(badHostDb, "1.0.0.0"), CancellationToken.None);
+            mock.SnapshotStorageUrlOverride = null;
+            Check("E2E-05", "snapshot shard storage host is allow-listed",
+                "HOST_NOT_ALLOWED and no storage request",
+                badHostResult.ErrorCode + " R2delta=" + (mock.SnapshotR2Requests - badHostR2Before),
+                badHostResult.ErrorCode == "HOST_NOT_ALLOWED" &&
+                    mock.SnapshotR2Requests == badHostR2Before && CountActive(badHostDb) == 0);
         }
 
         // ================================================================ download
