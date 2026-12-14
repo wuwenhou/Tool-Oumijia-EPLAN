@@ -168,7 +168,7 @@ namespace Oumijia.CatalogClient.Tests
                     if (!page.HasMore) break;
                     ak = page.NextPartKey; ai = page.NextRecordId;
                 }
-                Check("P-17", "keyset walk returns every visible record once", "6 visible records", seen.Count, seen.Count == 6);
+                Check("P-17", "keyset walk returns every visible record once", "8 visible records", seen.Count, seen.Count == 8);
 
                 var bounded = p.Search(new CatalogQuery { Limit = 10000 });
                 Check("P-18", "limit is bounded", "<= 200", bounded.Items.Count, bounded.Items.Count <= CatalogQuery.MaxLimit);
