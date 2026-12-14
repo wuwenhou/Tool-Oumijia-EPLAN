@@ -214,6 +214,11 @@ namespace Oumijia.CatalogClient.Tests
                     string actual = FilenameIdentity.KeyV1(kv.Key);
                     Check("P-25." + vi, "filename_key_v1 vector " + vi, kv.Value, actual, actual == kv.Value);
                 }
+                bool storedKeysMatch = filenameVectors.All(kv =>
+                    String.Equals(FilenameIdentity.StoredKeyV1(kv.Key),
+                        kv.Value.Substring(FilenameIdentity.Prefix.Length), StringComparison.Ordinal));
+                Check("P-27", "all shared vectors produce matching prefixless storage keys",
+                    "22/22", storedKeysMatch ? "22/22" : "MISMATCH", storedKeysMatch);
 
                 var prefixA = p.Search(new CatalogQuery { FilenamePrefix = "@edz-file:a" });
                 var prefixIds = prefixA.Items.Select(x => x.CatalogRecordId).OrderBy(x => x).ToList();
