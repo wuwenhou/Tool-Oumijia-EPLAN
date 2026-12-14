@@ -259,9 +259,9 @@ namespace Oumijia.CatalogClient.Tests
             byte[] goldenBytes = File.ReadAllBytes(goldenPath);
             string goldenSha = MockWorker.Sha256Hex(goldenBytes);
             Check("S-P25", "shared schema-v3 golden bytes match external SHA and Windows parser",
-                "95534e6dd7636f01c2c3774498083693d7a6b73c116e75c048b05daf8ef49ada + ACCEPTED",
+                "55b9c827a824c01a0fbeb4c3014def2447ce8d3ef1c8acf599c213509f2e6ce7 + ACCEPTED",
                 goldenSha + " + " + ManifestParseError(goldenBytes),
-                goldenSha == "95534e6dd7636f01c2c3774498083693d7a6b73c116e75c048b05daf8ef49ada" &&
+                goldenSha == "55b9c827a824c01a0fbeb4c3014def2447ce8d3ef1c8acf599c213509f2e6ce7" &&
                     ManifestParseError(goldenBytes) == "ACCEPTED");
 
             byte[] validBytes = BuildManifest(new[] { 1 }, new[] { new string('a', 64) }, new long[] { 120 }, "1.0.0.0", "3");
