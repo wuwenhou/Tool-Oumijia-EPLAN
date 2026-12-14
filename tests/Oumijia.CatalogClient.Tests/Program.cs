@@ -206,6 +206,7 @@ namespace Oumijia.CatalogClient.Tests
                     { "ßtraße.edz", "@edz-file:ßtraße.edz" },
                     { "ΟΣ.edz", "@edz-file:οσ.edz" },
                     { "ÉPLAN.edz", "@edz-file:éplan.edz" }
+                };
                 int vi = 0;
                 foreach (var kv in filenameVectors)
                 {
