@@ -174,8 +174,25 @@ namespace Oumijia.CatalogClient
             string basename = separator >= 0 ? basenameOrPath.Substring(separator + 1) : basenameOrPath;
             if (basename.Length == 0)
                 throw new ArgumentException("Filename input must end with a basename.", nameof(basenameOrPath));
+            return NormalizeNfcAndMap(basename);
+        }
 
-            string normalized = basename.Normalize(NormalizationForm.FormC);
+        /// <summary>Normalize a raw or sentinel-bearing filename prefix into the canonical wire prefix.</summary>
+        public static string SearchPrefixV1(string input)
+        {
+            if (input == null)
+                throw new ArgumentNullException(nameof(input));
+            string value = input.StartsWith(Prefix, StringComparison.Ordinal)
+                ? input.Substring(Prefix.Length)
+                : input;
+            if (value.Length == 0 || value.IndexOf('/') >= 0 || value.IndexOf('\\') >= 0)
+                throw new ArgumentException("Filename prefix must be a non-empty basename prefix, not a path.", nameof(input));
+            return Prefix + NormalizeNfcAndMap(value);
+        }
+
+        private static string NormalizeNfcAndMap(string value)
+        {
+            string normalized = value.Normalize(NormalizationForm.FormC);
             var output = new StringBuilder(normalized.Length);
             for (int i = 0; i < normalized.Length;)
             {
@@ -184,13 +201,13 @@ namespace Oumijia.CatalogClient
                 if (Char.IsHighSurrogate(current))
                 {
                     if (i + 1 >= normalized.Length || !Char.IsLowSurrogate(normalized[i + 1]))
-                        throw new ArgumentException("Filename contains an invalid Unicode scalar.", nameof(basenameOrPath));
+                        throw new ArgumentException("Filename contains an invalid Unicode scalar.", nameof(value));
                     codePoint = Char.ConvertToUtf32(current, normalized[i + 1]);
                     i += 2;
                 }
                 else if (Char.IsLowSurrogate(current))
                 {
-                    throw new ArgumentException("Filename contains an invalid Unicode scalar.", nameof(basenameOrPath));
+                    throw new ArgumentException("Filename contains an invalid Unicode scalar.", nameof(value));
                 }
                 else
                 {
@@ -211,6 +228,52 @@ namespace Oumijia.CatalogClient
                 output.Append(Char.ConvertFromUtf32(codePoint));
             }
             return output.ToString();
+        }
+
+        /// <summary>
+        /// Return the exclusive upper bound for all strings beginning with a valid Unicode prefix,
+        /// using Unicode scalar order (which matches SQLite BINARY ordering for valid UTF-8).
+        /// </summary>
+        public static string PrefixSuccessor(string prefix)
+        {
+            if (String.IsNullOrEmpty(prefix))
+                throw new ArgumentException("Prefix must not be empty.", nameof(prefix));
+
+            var scalars = new List<int>();
+            for (int i = 0; i < prefix.Length;)
+            {
+                char current = prefix[i];
+                if (Char.IsHighSurrogate(current))
+                {
+                    if (i + 1 >= prefix.Length || !Char.IsLowSurrogate(prefix[i + 1]))
+                        throw new ArgumentException("Prefix contains an invalid Unicode scalar.", nameof(prefix));
+                    scalars.Add(Char.ConvertToUtf32(current, prefix[i + 1]));
+                    i += 2;
+                }
+                else if (Char.IsLowSurrogate(current))
+                {
+                    throw new ArgumentException("Prefix contains an invalid Unicode scalar.", nameof(prefix));
+                }
+                else
+                {
+                    scalars.Add(current);
+                    i++;
+                }
+            }
+
+            for (int i = scalars.Count - 1; i >= 0; i--)
+            {
+                int codePoint = scalars[i];
+                if (codePoint >= 0x10FFFF) continue;
+                int next = codePoint + 1;
+                if (next >= 0xD800 && next <= 0xDFFF) next = 0xE000;
+                var result = new StringBuilder(prefix.Length);
+                for (int j = 0; j < i; j++)
+                    result.Append(Char.ConvertFromUtf32(scalars[j]));
+                result.Append(Char.ConvertFromUtf32(next));
+                return result.ToString();
+            }
+            return null;
         }
     }
 
