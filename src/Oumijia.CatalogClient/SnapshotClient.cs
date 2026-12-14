@@ -266,9 +266,8 @@ namespace Oumijia.CatalogClient
             if (!CatalogClientVersion.TryParse(minClientVersion, out parsedMin))
                 throw new CatalogException("MANIFEST_INVALID", "min_client_version is not canonical MAJOR.MINOR.PATCH.BUILD.");
             string dataWatermark = RequiredString(root, "data_watermark", 2048);
-            if (!System.Text.RegularExpressions.Regex.IsMatch(dataWatermark, "^[A-Za-z0-9._~-]{16,2048}$") ||
-                System.Text.RegularExpressions.Regex.IsMatch(dataWatermark, "^[0-9]+$"))
-                throw new CatalogException("MANIFEST_INVALID", "data_watermark must be an opaque non-numeric token.");
+            if (!System.Text.RegularExpressions.Regex.IsMatch(dataWatermark, "^w1_[A-Za-z0-9_-]{43}$"))
+                throw new CatalogException("MANIFEST_INVALID", "data_watermark must use the versioned w1_ HMAC-SHA-256 token format.");
 
             object rawShards;
             if (!root.TryGetValue("shards", out rawShards) || !(rawShards is object[]))
