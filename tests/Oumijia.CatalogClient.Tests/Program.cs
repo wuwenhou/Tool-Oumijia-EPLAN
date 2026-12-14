@@ -632,11 +632,22 @@ namespace Oumijia.CatalogClient.Tests
                 "3");
             mock.SnapshotShards[SnapshotPayloadRef(0)] = shard;
 
-            SnapshotApplyResult sync = new SnapshotBootstrapper().Apply(
-                Descriptor(mock.SnapshotManifestBytes),
-                new MockSnapshotTransport(mock),
-                Options(active, "1.0.0.0"),
-                CancellationToken.None);
+            SnapshotApplyResult sync;
+            using (var snapshotTransport = new HttpSnapshotTransport(new HttpSnapshotTransportOptions
+            {
+                BaseUrl = mock.BaseUrl,
+                ApiAllowedHosts = new[] { "127.0.0.1" },
+                StorageAllowedHosts = new[] { "127.0.0.1" },
+                SessionToken = mock.SessionToken,
+                ClientVersion = "1.0.0.0",
+                AllowLoopbackHttp = true
+            }))
+            {
+                sync = new SnapshotBootstrapper().ApplyLatest(
+                    snapshotTransport,
+                    Options(active, "1.0.0.0"),
+                    CancellationToken.None);
+            }
 
             CatalogRecord selected = null;
             long localRows = 0;
@@ -653,13 +664,17 @@ namespace Oumijia.CatalogClient.Tests
                 }
             }
 
-            Check("E2E-01", "snapshot is installed and indexed record is searchable",
+            Check("E2E-01", "authenticated HTTP manifest/shard bootstrap -> local search",
                 "applied + one row + exact part key returns version V1",
                 "applied=" + sync.Applied + " error=" + sync.ErrorCode + " rows=" + localRows +
-                    " version=" + (selected == null ? "<none>" : selected.VersionId),
+                    " version=" + (selected == null ? "<none>" : selected.VersionId) +
+                    " snapshotApi=" + mock.SnapshotApiRequests + " snapshotR2=" + mock.SnapshotR2Requests,
                 sync.Applied && localRows == 1 && selected != null &&
                     selected.VersionId == "V1" && selected.DownloadCapable &&
-                    selected.RelationType == CatalogRelationType.Primary);
+                    selected.RelationType == CatalogRelationType.Primary &&
+                    mock.SnapshotApiRequests == 2 && mock.SnapshotR2Requests == 1 &&
+                    mock.SnapshotAuthHeaders.All(x => x == "Bearer " + mock.SessionToken) &&
+                    mock.SnapshotClientVersionHeaders.All(x => x == "1.0.0.0"));
 
             if (selected == null)
             {
