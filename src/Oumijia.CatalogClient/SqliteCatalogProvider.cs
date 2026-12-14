@@ -206,6 +206,10 @@ namespace Oumijia.CatalogClient
         {
             if (record == null) throw new ArgumentNullException("record");
             ThrowIfDisposed();
+            string expectedFilenameKey = FilenameIdentity.KeyV1(record.FileName);
+            if (!String.Equals(record.FilenameKeyV1, expectedFilenameKey, StringComparison.Ordinal))
+                throw new CatalogException("INVALID_FILENAME_KEY_V1",
+                    "filename_key_v1 does not match the pinned Unicode 15.1 filename identity.");
             using (SqliteTransaction tx = _connection.BeginTransaction())
             using (SqliteCommand cmd = _connection.CreateCommand())
             {
