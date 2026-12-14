@@ -768,7 +768,15 @@ namespace Oumijia.CatalogClient.Tests
             // D-22 every successful Worker response must use the versioned API envelope.
             Exception rawResponseError = null;
             mock.UseApiEnvelope = false;
-            try { worker.Activate(mock.LicenseKey, "device-test-envelope", "1.0.0.0"); }
+            try
+            {
+                using (var malformedWorker = new WorkerClient(new WorkerClientOptions
+                {
+                    BaseUrl = mock.BaseUrl,
+                    AllowedHosts = new[] { "127.0.0.1" }
+                }))
+                    malformedWorker.Activate(mock.LicenseKey, "device-test-envelope", "1.0.0.0");
+            }
             catch (Exception ex) { rawResponseError = ex; }
             finally { mock.UseApiEnvelope = true; }
             Check("D-22", "legacy root-level Worker response is rejected; data must come from API envelope",
