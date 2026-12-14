@@ -569,6 +569,39 @@ namespace Oumijia.CatalogClient
     {
         public const string SupportedSchemaVersion = "3";
 
+        /// <summary>
+        /// Fetches the manifest through a transport that supplies its trusted digest,
+        /// validates the exact bytes, then installs the referenced shards.
+        /// </summary>
+        public SnapshotApplyResult ApplyLatest(ITrustedSnapshotTransport transport,
+            SnapshotApplyOptions options, CancellationToken ct)
+        {
+            if (transport == null) throw new ArgumentNullException("transport");
+            try
+            {
+                byte[] bytes = transport.GetManifestAsync(ct).GetAwaiter().GetResult();
+                string expectedSha = transport.ManifestSha256;
+                if (bytes == null || bytes.Length == 0)
+                    return Result("MANIFEST_EMPTY", "The snapshot transport returned an empty manifest.");
+                if (String.IsNullOrWhiteSpace(expectedSha))
+                    return Result("MANIFEST_DIGEST_MISSING", "The snapshot transport did not provide a trusted manifest digest.");
+
+                SnapshotManifest manifest = SnapshotManifest.Parse(bytes, expectedSha);
+                var descriptor = new SnapshotDescriptor
+                {
+                    Manifest = manifest,
+                    ManifestBytes = bytes,
+                    ManifestSha256 = expectedSha
+                };
+                return Apply(descriptor, transport, options, ct);
+            }
+            catch (Exception ex)
+            {
+                return Result(ex is CatalogException ? ((CatalogException)ex).ErrorCode : "SNAPSHOT_FETCH_FAILED",
+                    ex.GetType().Name + ": " + ex.Message);
+            }
+        }
+
         public SnapshotApplyResult Apply(SnapshotDescriptor descriptor, ISnapshotTransport transport,
             SnapshotApplyOptions options, CancellationToken ct)
         {
