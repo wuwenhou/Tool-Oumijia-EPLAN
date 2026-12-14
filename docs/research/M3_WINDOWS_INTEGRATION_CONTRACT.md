@@ -99,7 +99,7 @@ Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies t
 
 ## 5. `filename_key_v1`
 
-**Status: shared implementation candidate / NOT FROZEN.** The shared algorithm and 19 golden vectors are in `contracts/filename_key_v1_unicode_15_1.json` (copied into this project as `src/Oumijia.CatalogClient/filename_key_v1_unicode_15_1.json`).
+**Status: shared implementation candidate / NOT FROZEN.** The shared algorithm and 21 golden vectors are in `contracts/filename_key_v1_unicode_15_1.json` (copied into this project as `src/Oumijia.CatalogClient/filename_key_v1_unicode_15_1.json`).
 
 Candidate algorithm:
 1. Extract basename after the last `/` or `\\`, independent of host OS.
@@ -109,6 +109,8 @@ Candidate algorithm:
 5. Wire key = `@edz-file:` + mapped basename. Prefixless storage candidate = mapped basename without the sentinel.
 
 The table SHA-256 is `6b5d676001ecf42bc03fb53af7335fe29c076be2bdee6b000f646f2efdf12d6e` (the exact expected digest is also asserted in code). The application computes the normalized value; D1/SQLite stores and searches it using BINARY semantics. SQL `lower()` is not part of the algorithm.
+
+The shared vector set now includes supplementary-plane case conversion (`U+10400 DESERET CAPITAL LETTER LONG I` → `U+10428`). Windows filename-prefix search normalizes bare/sentinel prefixes with the same table and computes the exclusive upper range bound by incrementing Unicode scalars, skipping UTF-16 surrogate values; it no longer uses `prefix + U+FFFF`. The net48 harness adds P-29/P-30 to verify the supplementary-plane prefix includes U+10400 entries but excludes U+10429. A prefix consisting entirely of U+10FFFF uses a literal prefix-equality fallback because no finite scalar successor exists.
 
 Key conformance vectors include:
 | Input | Expected wire key |
