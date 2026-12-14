@@ -272,7 +272,7 @@ namespace Oumijia.CatalogClient.Tests
                 .Select(i => Convert.ToByte(keyHex.Substring(i * 2, 2), 16)).ToArray();
             string snapshotId = Convert.ToString(watermarkVector["snapshot_id"], CultureInfo.InvariantCulture);
             long watermarkSequence = Convert.ToInt64(watermarkVector["data_watermark_seq"], CultureInfo.InvariantCulture);
-            string watermarkMessage = "oumijia.snapshot-watermark.v1\\0" + snapshotId + "\\0" +
+            string watermarkMessage = "oumijia.snapshot-watermark.v1\0" + snapshotId + "\0" +
                 watermarkSequence.ToString(CultureInfo.InvariantCulture);
             byte[] watermarkMac;
             using (var hmac = new System.Security.Cryptography.HMACSHA256(keyBytes))
