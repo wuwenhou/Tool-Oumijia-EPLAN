@@ -765,6 +765,15 @@ namespace Oumijia.CatalogClient.Tests
                 ErrorCode(unknownStateError) + ", R2 delta=" + (mock.R2Requests - beforeUnknownStateR2),
                 ErrorCode(unknownStateError) == "DOWNLOAD_NOT_READY" && mock.R2Requests == beforeUnknownStateR2);
 
+            // D-22 every successful Worker response must use the versioned API envelope.
+            Exception rawResponseError = null;
+            mock.UseApiEnvelope = false;
+            try { worker.Activate(mock.LicenseKey, "device-test-envelope", "1.0.0.0"); }
+            catch (Exception ex) { rawResponseError = ex; }
+            finally { mock.UseApiEnvelope = true; }
+            Check("D-22", "legacy root-level Worker response is rejected; data must come from API envelope",
+                "WORKER_ENVELOPE_INVALID", ErrorCode(rawResponseError), ErrorCode(rawResponseError) == "WORKER_ENVELOPE_INVALID");
+
             // D-10 redirect blocked.
             mock.DownloadScript.Clear(); mock.DownloadScript.Enqueue("redirect");
             Exception redirectError = null;

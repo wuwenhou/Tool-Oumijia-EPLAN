@@ -40,6 +40,7 @@ namespace Oumijia.CatalogClient.Tests
         public string LastAuthorizationBody;
         public bool RejectAuthorizeAsReservationExpired;
         public bool DeferUrlSigning;
+        public bool UseApiEnvelope = true;
 
         public byte[] SnapshotManifestBytes;
         public Dictionary<string, byte[]> SnapshotShards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -264,7 +265,29 @@ namespace Oumijia.CatalogClient.Tests
 
         private void WriteJson(HttpListenerContext context, int status, object body)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(_json.Serialize(body));
+            object responseBody = body;
+            if (UseApiEnvelope)
+            {
+                object data = body;
+                object error = null;
+                var raw = body as Dictionary<string, object>;
+                object rawError;
+                if (raw != null && raw.TryGetValue("error", out rawError))
+                {
+                    data = null;
+                    error = rawError is string
+                        ? (object)new Dictionary<string, object> { ["code"] = rawError }
+                        : rawError;
+                }
+                responseBody = new Dictionary<string, object>
+                {
+                    ["api_version"] = 1,
+                    ["request_id"] = "mock-" + Guid.NewGuid().ToString("N"),
+                    ["data"] = data,
+                    ["error"] = error
+                };
+            }
+            byte[] bytes = Encoding.UTF8.GetBytes(_json.Serialize(responseBody));
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
             context.Response.ContentLength64 = bytes.Length;

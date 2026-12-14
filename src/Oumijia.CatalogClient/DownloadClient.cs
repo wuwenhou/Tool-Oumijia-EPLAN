@@ -206,27 +206,38 @@ namespace Oumijia.CatalogClient
                 using (HttpResponseMessage response = _http.SendAsync(request).GetAwaiter().GetResult())
                 {
                     string text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                    if (!response.IsSuccessStatusCode)
+                    var envelope = serializer.DeserializeObject(text) as Dictionary<string, object>;
+                    object rawApiVersion, rawRequestId, rawData, rawError;
+                    if (envelope == null ||
+                        !envelope.TryGetValue("api_version", out rawApiVersion) ||
+                        (!(rawApiVersion is int) && !(rawApiVersion is long)) ||
+                        Convert.ToInt32(rawApiVersion, CultureInfo.InvariantCulture) != 1 ||
+                        !envelope.TryGetValue("request_id", out rawRequestId) ||
+                        !(rawRequestId is string) || String.IsNullOrWhiteSpace((string)rawRequestId) ||
+                        !envelope.TryGetValue("data", out rawData) ||
+                        !envelope.TryGetValue("error", out rawError))
+                        throw new CatalogException("WORKER_ENVELOPE_INVALID",
+                            "Worker response does not match the versioned API envelope.");
+
+                    if (rawError != null)
                     {
-                        string errorCode = "WORKER_ERROR";
-                        try
-                        {
-                            var errorBody = serializer.DeserializeObject(text) as Dictionary<string, object>;
-                            object rawError;
-                            if (errorBody != null && errorBody.TryGetValue("error", out rawError))
-                            {
-                                var error = rawError as Dictionary<string, object>;
-                                object rawCode;
-                                if (error != null && error.TryGetValue("code", out rawCode) && rawCode != null)
-                                    errorCode = Convert.ToString(rawCode, CultureInfo.InvariantCulture);
-                            }
-                        }
-                        catch { }
+                        var error = rawError as Dictionary<string, object>;
+                        object rawCode;
+                        string errorCode = error != null && error.TryGetValue("code", out rawCode) && rawCode != null
+                            ? Convert.ToString(rawCode, CultureInfo.InvariantCulture)
+                            : "WORKER_ERROR";
                         throw new CatalogException(errorCode,
                             "Worker returned HTTP " + (int)response.StatusCode + " (" + response.ReasonPhrase + ").");
                     }
-                    var parsed = serializer.DeserializeObject(text) as Dictionary<string, object>;
-                    return parsed ?? new Dictionary<string, object>();
+                    if (!response.IsSuccessStatusCode)
+                        throw new CatalogException("WORKER_ERROR",
+                            "Worker returned HTTP " + (int)response.StatusCode + " (" + response.ReasonPhrase + ").");
+
+                    var data = rawData as Dictionary<string, object>;
+                    if (data == null)
+                        throw new CatalogException("WORKER_ENVELOPE_INVALID",
+                            "Worker success response must contain an object in data.");
+                    return data;
                 }
             }
         }
