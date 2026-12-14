@@ -1288,14 +1288,10 @@ namespace Oumijia.CatalogClient.Tests
         public Task<byte[]> GetManifestAsync(CancellationToken ct) { return Task.FromResult(_mock.SnapshotManifestBytes); }
         public Task<Stream> OpenShardAsync(SnapshotShard shard, CancellationToken ct)
         {
-            string url = _mock.BaseUrl + "/api/v1/catalog/snapshot/shards/" + shard.PayloadRef;
-            var request = (HttpWebRequest)WebRequest.Create(url);
-            using (var response = (HttpWebResponse)request.GetResponse())
-            using (var ms = new MemoryStream())
-            {
-                response.GetResponseStream().CopyTo(ms);
-                return Task.FromResult<Stream>(new MemoryStream(ms.ToArray()));
-            }
+            byte[] payload;
+            if (!_mock.SnapshotShards.TryGetValue(shard.PayloadRef, out payload))
+                throw new FileNotFoundException("Synthetic snapshot shard not found.", shard.PayloadRef);
+            return Task.FromResult<Stream>(new MemoryStream((byte[])payload.Clone(), writable: false));
         }
     }
 
