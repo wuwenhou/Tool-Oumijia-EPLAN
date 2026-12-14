@@ -255,6 +255,15 @@ namespace Oumijia.CatalogClient.Tests
         // ================================================================ snapshot
         private static void RunManifestParserTests()
         {
+            string goldenPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures", "snapshot_wire_v3_golden.json");
+            byte[] goldenBytes = File.ReadAllBytes(goldenPath);
+            string goldenSha = MockWorker.Sha256Hex(goldenBytes);
+            Check("S-P25", "shared schema-v3 golden bytes match external SHA and Windows parser",
+                "95534e6dd7636f01c2c3774498083693d7a6b73c116e75c048b05daf8ef49ada + ACCEPTED",
+                goldenSha + " + " + ManifestParseError(goldenBytes),
+                goldenSha == "95534e6dd7636f01c2c3774498083693d7a6b73c116e75c048b05daf8ef49ada" &&
+                    ManifestParseError(goldenBytes) == "ACCEPTED");
+
             byte[] validBytes = BuildManifest(new[] { 1 }, new[] { new string('a', 64) }, new long[] { 120 }, "1.0.0.0", "3");
             string valid = Encoding.UTF8.GetString(validBytes);
             Check("S-P01", "strict canonical manifest accepted", "ACCEPTED",
