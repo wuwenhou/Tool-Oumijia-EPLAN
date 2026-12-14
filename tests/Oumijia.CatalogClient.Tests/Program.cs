@@ -674,7 +674,9 @@ namespace Oumijia.CatalogClient.Tests
                     selected.RelationType == CatalogRelationType.Primary &&
                     mock.SnapshotApiRequests == 2 && mock.SnapshotR2Requests == 1 &&
                     mock.SnapshotAuthHeaders.All(x => x == "Bearer " + mock.SessionToken) &&
-                    mock.SnapshotClientVersionHeaders.All(x => x == "1.0.0.0"));
+                    mock.SnapshotClientVersionHeaders.All(x => x == "1.0.0.0") &&
+                    mock.SnapshotStorageAuthHeaders.All(String.IsNullOrEmpty) &&
+                    mock.SnapshotStorageProbeHeaders.All(x => x == "snapshot-probe-v1"));
 
             if (selected == null)
             {
@@ -798,6 +800,31 @@ namespace Oumijia.CatalogClient.Tests
                 badHostResult.ErrorCode + " R2delta=" + (mock.SnapshotR2Requests - badHostR2Before),
                 badHostResult.ErrorCode == "HOST_NOT_ALLOWED" &&
                     mock.SnapshotR2Requests == badHostR2Before && CountActive(badHostDb) == 0);
+
+            // E2E-06: the signed storage URL may receive required object headers,
+            // but never the customer session bearer token (checked in E2E-01).
+            // E2E-07: HTTP redirects from storage are rejected; no second request follows.
+            string redirectDb = Path.Combine(_work, "e2e-storage-redirect.db");
+            SqliteCatalogProvider.CreateDatabase(redirectDb, new CatalogProviderOptions(), true);
+            mock.SnapshotStorageRedirectTarget = mock.BaseUrl + "/snapshot-r2-redirected/must-not-follow";
+            int redirectedBefore = mock.SnapshotRedirectFollowedRequests;
+            SnapshotApplyResult redirectResult;
+            using (var transport = new HttpSnapshotTransport(new HttpSnapshotTransportOptions
+            {
+                BaseUrl = mock.BaseUrl, ApiAllowedHosts = new[] { "127.0.0.1" },
+                StorageAllowedHosts = new[] { "127.0.0.1" }, SessionToken = mock.SessionToken,
+                ClientVersion = "1.0.0.0", AllowLoopbackHttp = true
+            }))
+                redirectResult = new SnapshotBootstrapper().ApplyLatest(
+                    transport, Options(redirectDb, "1.0.0.0"), CancellationToken.None);
+            mock.SnapshotStorageRedirectTarget = null;
+            Check("E2E-06", "snapshot storage redirects are blocked",
+                "SNAPSHOT_SHARD_HTTP_ERROR and redirect target is never requested",
+                redirectResult.ErrorCode + " redirectFollowed=" +
+                    (mock.SnapshotRedirectFollowedRequests - redirectedBefore),
+                redirectResult.ErrorCode == "SNAPSHOT_SHARD_HTTP_ERROR" &&
+                    mock.SnapshotRedirectFollowedRequests == redirectedBefore &&
+                    CountActive(redirectDb) == 0);
         }
 
         // ================================================================ download
