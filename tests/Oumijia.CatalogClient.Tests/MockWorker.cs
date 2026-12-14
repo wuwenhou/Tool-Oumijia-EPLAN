@@ -297,7 +297,8 @@ namespace Oumijia.CatalogClient.Tests
                 SnapshotRedirectFollowedRequests++;
                 context.Response.StatusCode = 200;
                 context.Response.ContentType = "application/octet-stream";
-                byte[] redirectedPayload = SnapshotShards.Values.FirstOrDefault() ?? new byte[0];
+                byte[] redirectedPayload = new byte[0];
+                foreach (byte[] candidate in SnapshotShards.Values) { redirectedPayload = candidate; break; }
                 context.Response.ContentLength64 = redirectedPayload.Length;
                 context.Response.OutputStream.Write(redirectedPayload, 0, redirectedPayload.Length);
                 context.Response.Close();
