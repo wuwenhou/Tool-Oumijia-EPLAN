@@ -43,6 +43,12 @@ namespace Oumijia.CatalogClient.Tests
         public bool UseApiEnvelope = true;
 
         public byte[] SnapshotManifestBytes;
+        public string SnapshotManifestShaOverride;
+        public string SnapshotStorageUrlOverride;
+        public int SnapshotApiRequests;
+        public int SnapshotR2Requests;
+        public List<string> SnapshotAuthHeaders = new List<string>();
+        public List<string> SnapshotClientVersionHeaders = new List<string>();
         public Dictionary<string, byte[]> SnapshotShards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
         public MockWorker()
@@ -212,18 +218,77 @@ namespace Oumijia.CatalogClient.Tests
                 context.Response.Close();
                 return;
             }
-            if (path == "/api/v1/catalog/snapshot/manifest" && context.Request.HttpMethod == "GET")
+            if (path == "/api/v1/catalog/snapshot/latest" && context.Request.HttpMethod == "GET")
             {
-                context.Response.StatusCode = 200;
-                context.Response.ContentType = "application/json";
-                context.Response.ContentLength64 = SnapshotManifestBytes.Length;
-                context.Response.OutputStream.Write(SnapshotManifestBytes, 0, SnapshotManifestBytes.Length);
-                context.Response.Close();
+                SnapshotApiRequests++;
+                string authorization = context.Request.Headers["Authorization"] ?? "";
+                SnapshotAuthHeaders.Add(authorization);
+                SnapshotClientVersionHeaders.Add(context.Request.Headers["X-OUMIJIA-Catalog-Client-Version"] ?? "");
+                if (!String.Equals(authorization, "Bearer " + SessionToken, StringComparison.Ordinal))
+                {
+                    WriteJson(context, 401, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object> { ["code"] = "UNAUTHORIZED" }
+                    });
+                    return;
+                }
+                if (String.IsNullOrEmpty(SnapshotManifestBytes))
+                {
+                    WriteJson(context, 404, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object> { ["code"] = "SNAPSHOT_NOT_FOUND" }
+                    });
+                    return;
+                }
+                WriteJson(context, 200, new Dictionary<string, object>
+                {
+                    ["manifest_bytes_base64"] = Convert.ToBase64String(SnapshotManifestBytes),
+                    ["manifest_sha256"] = SnapshotManifestShaOverride ?? Sha256Hex(SnapshotManifestBytes)
+                });
                 return;
             }
             if (path.StartsWith("/api/v1/catalog/snapshot/shards/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
             {
-                string key = path.Substring("/api/v1/catalog/snapshot/shards/".Length);
+                SnapshotApiRequests++;
+                string authorization = context.Request.Headers["Authorization"] ?? "";
+                SnapshotAuthHeaders.Add(authorization);
+                SnapshotClientVersionHeaders.Add(context.Request.Headers["X-OUMIJIA-Catalog-Client-Version"] ?? "");
+                if (!String.Equals(authorization, "Bearer " + SessionToken, StringComparison.Ordinal))
+                {
+                    WriteJson(context, 401, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object> { ["code"] = "UNAUTHORIZED" }
+                    });
+                    return;
+                }
+
+                string key = Uri.UnescapeDataString(path.Substring("/api/v1/catalog/snapshot/shards/".Length));
+                byte[] shard;
+                if (!SnapshotShards.TryGetValue(key, out shard))
+                {
+                    WriteJson(context, 404, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object> { ["code"] = "SHARD_NOT_FOUND" }
+                    });
+                    return;
+                }
+                string storageUrl = String.IsNullOrWhiteSpace(SnapshotStorageUrlOverride)
+                    ? BaseUrl + "/snapshot-r2/" + Uri.EscapeDataString(key)
+                    : SnapshotStorageUrlOverride;
+                WriteJson(context, 200, new Dictionary<string, object>
+                {
+                    ["url"] = storageUrl,
+                    ["url_expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
+                    ["sha256"] = Sha256Hex(shard),
+                    ["size_bytes"] = shard.Length,
+                    ["required_headers"] = new Dictionary<string, object>()
+                });
+                return;
+            }
+            if (path.StartsWith("/snapshot-r2/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
+            {
+                SnapshotR2Requests++;
+                string key = Uri.UnescapeDataString(path.Substring("/snapshot-r2/".Length));
                 byte[] shard;
                 if (!SnapshotShards.TryGetValue(key, out shard))
                 {
