@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Globalization;
+using System.Web.Script.Serialization;
 
 namespace Oumijia.CatalogClient
 {
@@ -90,17 +95,122 @@ namespace Oumijia.CatalogClient
         public string Notice { get; set; }
     }
 
-    /// <summary>Frozen M1 filename identity: "@edz-file:" + NFC(basename).lower().</summary>
+    /// <summary>
+    /// Candidate filename identity based on the shared Unicode 15.1 scalar map.
+    /// It deliberately does not call runtime lowercase APIs or SQL lower().
+    /// </summary>
     public static class FilenameIdentity
     {
+        private sealed class LowerRange
+        {
+            public int Start;
+            public int End;
+            public int Offset;
+        }
+
+        private static readonly LowerRange[] Ranges;
+        public const string Prefix = "@edz-file:";
+        public const string UnicodeVersion = "15.1.0";
+        public const string MappingSha256 = "6b5d676001ecf42bc03fb53af7335fe29c076be2bdee6b000f646f2efdf12d6e";
+
+        static FilenameIdentity()
+        {
+            const string resourceName = "Oumijia.CatalogClient.filename_key_v1_unicode_15_1.json";
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+            {
+                if (stream == null) throw new InvalidOperationException("FILENAME_KEY_CONTRACT_RESOURCE_MISSING");
+                using (var reader = new StreamReader(stream, Encoding.UTF8, true))
+                {
+                    var serializer = new JavaScriptSerializer();
+                    var contract = serializer.Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+                    if (contract == null ||
+                        !String.Equals(Convert.ToString(contract["unicode_version"], CultureInfo.InvariantCulture), UnicodeVersion, StringComparison.Ordinal))
+                        throw new InvalidOperationException("UNSUPPORTED_FILENAME_KEY_UNICODE_VERSION");
+
+                    string encoded = Convert.ToString(contract["lowercase_ranges"], CultureInfo.InvariantCulture);
+                    string expectedHash = Convert.ToString(contract["lowercase_ranges_sha256"], CultureInfo.InvariantCulture);
+                    using (SHA256 sha = SHA256.Create())
+                    {
+                        string actualHash = BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(encoded))).Replace("-", "").ToLowerInvariant();
+                        if (!String.Equals(actualHash, expectedHash, StringComparison.Ordinal) ||
+                            !String.Equals(actualHash, MappingSha256, StringComparison.Ordinal))
+                            throw new InvalidOperationException("FILENAME_KEY_MAPPING_CHECKSUM_MISMATCH");
+                    }
+
+                    var ranges = new List<LowerRange>();
+                    foreach (string entry in encoded.Split(','))
+                    {
+                        string[] pair = entry.Split(':');
+                        string[] span = pair[0].Split('-');
+                        string deltaText = pair[1];
+                        int sign = deltaText[0] == '-' ? -1 : 1;
+                        int offset = sign * Int32.Parse(deltaText.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                        var range = new LowerRange
+                        {
+                            Start = Int32.Parse(span[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+                            End = Int32.Parse(span[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture),
+                            Offset = offset
+                        };
+                        if (range.Start > range.End || (ranges.Count > 0 && range.Start <= ranges[ranges.Count - 1].End))
+                            throw new InvalidOperationException("FILENAME_KEY_MAPPING_RANGE_INVALID");
+                        ranges.Add(range);
+                    }
+                    Ranges = ranges.ToArray();
+                }
+            }
+        }
+
         public static string KeyV1(string basenameOrPath)
         {
-            string name = basenameOrPath ?? String.Empty;
-            // OS-independent basename: both separators are honoured on every platform.
-            int separator = name.LastIndexOfAny(new[] { '/', '\\' });
-            if (separator >= 0) name = name.Substring(separator + 1);
-            // Frozen M1 rule: NFC then lower(). Not casefold, no trimming, no diacritic removal.
-            return "@edz-file:" + name.Normalize(NormalizationForm.FormC).ToLowerInvariant();
+            return Prefix + StoredKeyV1(basenameOrPath);
+        }
+
+        public static string StoredKeyV1(string basenameOrPath)
+        {
+            if (String.IsNullOrEmpty(basenameOrPath))
+                throw new ArgumentException("Filename input must not be empty.", nameof(basenameOrPath));
+
+            int separator = basenameOrPath.LastIndexOfAny(new[] { '/', '\\' });
+            string basename = separator >= 0 ? basenameOrPath.Substring(separator + 1) : basenameOrPath;
+            if (basename.Length == 0)
+                throw new ArgumentException("Filename input must end with a basename.", nameof(basenameOrPath));
+
+            string normalized = basename.Normalize(NormalizationForm.FormC);
+            var output = new StringBuilder(normalized.Length);
+            for (int i = 0; i < normalized.Length;)
+            {
+                int codePoint;
+                char current = normalized[i];
+                if (Char.IsHighSurrogate(current))
+                {
+                    if (i + 1 >= normalized.Length || !Char.IsLowSurrogate(normalized[i + 1]))
+                        throw new ArgumentException("Filename contains an invalid Unicode scalar.", nameof(basenameOrPath));
+                    codePoint = Char.ConvertToUtf32(current, normalized[i + 1]);
+                    i += 2;
+                }
+                else if (Char.IsLowSurrogate(current))
+                {
+                    throw new ArgumentException("Filename contains an invalid Unicode scalar.", nameof(basenameOrPath));
+                }
+                else
+                {
+                    codePoint = current;
+                    i++;
+                }
+
+                int low = 0;
+                int high = Ranges.Length - 1;
+                while (low <= high)
+                {
+                    int middle = low + ((high - low) / 2);
+                    LowerRange range = Ranges[middle];
+                    if (codePoint < range.Start) high = middle - 1;
+                    else if (codePoint > range.End) low = middle + 1;
+                    else { codePoint += range.Offset; break; }
+                }
+                output.Append(Char.ConvertFromUtf32(codePoint));
+            }
+            return output.ToString();
         }
     }
 
