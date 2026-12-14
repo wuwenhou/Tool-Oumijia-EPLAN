@@ -340,6 +340,18 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P24", "payload_ref with an unsupported version rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(wrongVersionPayloadRef)), ManifestParseError(Utf8(wrongVersionPayloadRef)) == "MANIFEST_INVALID");
 
+            string currentWatermark = "w1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+            string wrongWatermarkVersion = valid.Replace(
+                "\"data_watermark\":\""+ currentWatermark + "\"",
+                "\"data_watermark\":\"w2_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"");
+            Check("S-P26", "data watermark with unsupported version rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(wrongWatermarkVersion)), ManifestParseError(Utf8(wrongWatermarkVersion)) == "MANIFEST_INVALID");
+            string shortWatermark = valid.Replace(
+                "\"data_watermark\":\""+ currentWatermark + "\"",
+                "\"data_watermark\":\"w1_short\"");
+            Check("S-P27", "short data watermark token rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(shortWatermark)), ManifestParseError(Utf8(shortWatermark)) == "MANIFEST_INVALID");
+
             byte[] emptyManifest = BuildManifest(Array.Empty<int>(), Array.Empty<string>(), Array.Empty<long>(), "1.0.0.0", "3");
             Check("S-P22", "empty snapshot manifest rejected", "MANIFEST_INVALID",
                 ManifestParseError(emptyManifest), ManifestParseError(emptyManifest) == "MANIFEST_INVALID");
@@ -1193,7 +1205,7 @@ namespace Oumijia.CatalogClient.Tests
             b.Append(",\"total_bytes\":").Append(sizes.Sum().ToString(CultureInfo.InvariantCulture));
             b.Append(",\"previous_snapshot_id\":null");
             b.Append(",\"min_client_version\":\"").Append(minClient).Append('"');
-            b.Append(",\"data_watermark\":\"opaque-watermark-token-m3-test\"");
+            b.Append(",\"data_watermark\":\"w1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"");
             b.Append(",\"shards\":[");
             for (int i = 0; i < shardRows.Length; i++)
             {
