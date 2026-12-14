@@ -47,8 +47,12 @@ namespace Oumijia.CatalogClient.Tests
         public string SnapshotStorageUrlOverride;
         public int SnapshotApiRequests;
         public int SnapshotR2Requests;
+        public int SnapshotRedirectFollowedRequests;
         public List<string> SnapshotAuthHeaders = new List<string>();
         public List<string> SnapshotClientVersionHeaders = new List<string>();
+        public List<string> SnapshotStorageAuthHeaders = new List<string>();
+        public List<string> SnapshotStorageProbeHeaders = new List<string>();
+        public string SnapshotStorageRedirectTarget;
         public Dictionary<string, byte[]> SnapshotShards = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 
         public MockWorker()
@@ -281,13 +285,36 @@ namespace Oumijia.CatalogClient.Tests
                     ["url_expires_at"] = DateTime.UtcNow.AddMinutes(2).ToString("o"),
                     ["sha256"] = Sha256Hex(shard),
                     ["size_bytes"] = shard.Length,
-                    ["required_headers"] = new Dictionary<string, object>()
+                    ["required_headers"] = new Dictionary<string, object>
+                    {
+                        ["x-oumijia-snapshot-probe"] = "snapshot-probe-v1"
+                    }
                 });
+                return;
+            }
+            if (path.StartsWith("/snapshot-r2-redirected/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
+            {
+                SnapshotRedirectFollowedRequests++;
+                context.Response.StatusCode = 200;
+                context.Response.ContentType = "application/octet-stream";
+                byte[] redirectedPayload = SnapshotShards.Values.FirstOrDefault() ?? new byte[0];
+                context.Response.ContentLength64 = redirectedPayload.Length;
+                context.Response.OutputStream.Write(redirectedPayload, 0, redirectedPayload.Length);
+                context.Response.Close();
                 return;
             }
             if (path.StartsWith("/snapshot-r2/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
             {
                 SnapshotR2Requests++;
+                SnapshotStorageAuthHeaders.Add(context.Request.Headers["Authorization"] ?? "");
+                SnapshotStorageProbeHeaders.Add(context.Request.Headers["x-oumijia-snapshot-probe"] ?? "");
+                if (!String.IsNullOrWhiteSpace(SnapshotStorageRedirectTarget))
+                {
+                    context.Response.StatusCode = 302;
+                    context.Response.Headers["Location"] = SnapshotStorageRedirectTarget;
+                    context.Response.Close();
+                    return;
+                }
                 string key = Uri.UnescapeDataString(path.Substring("/snapshot-r2/".Length));
                 byte[] shard;
                 if (!SnapshotShards.TryGetValue(key, out shard))
