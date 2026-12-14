@@ -99,39 +99,31 @@ Implementation status: `SnapshotManifest.Parse(bytes, trustedSha256)` verifies t
 
 ## 5. `filename_key_v1`
 
-**Decision:** `@edz-file:` is the **cross-system canonical prefix**, not a Windows-local decoration. The rule is frozen M1:
+**Status: shared implementation candidate / NOT FROZEN.** The shared algorithm and 19 golden vectors are in `contracts/filename_key_v1_unicode_15_1.json` (copied into this project as `src/Oumijia.CatalogClient/filename_key_v1_unicode_15_1.json`).
 
-```text
-filename_key_v1 = "@edz-file:" + NFC(basename).lower()
-```
+Candidate algorithm:
+1. Extract basename after the last `/` or `\\`, independent of host OS.
+2. Normalize to NFC.
+3. Map each Unicode scalar through the frozen Unicode 15.1.0 per-scalar lowercase offset table. A mapping that expands to more than one scalar is not applied; preserve the original scalar. Mapping is context-free (for example, capital Greek sigma maps to ordinary small sigma, not contextual final sigma).
+4. Do not trim, casefold, remove diacritics or apply compatibility normalization.
+5. Wire key = `@edz-file:` + mapped basename. Prefixless storage candidate = mapped basename without the sentinel.
 
-- basename = text after the last `/` **or** `\` (OS-independent).
-- `.lower()` (invariant), **not** casefold.
-- No trimming, no diacritic removal, extension kept.
+The table SHA-256 is `6b5d676001ecf42bc03fb53af7332bdee6b000f646f2efdf12d6e` (the exact expected digest is also asserted in code). The application computes the normalized value; D1/SQLite stores and searches it using BINARY semantics. SQL `lower()` is not part of the algorithm.
 
-Test vectors:
-
-| Input | Expected |
+Key conformance vectors include:
+| Input | Expected wire key |
 |---|---|
-| `Part.edz` | `@edz-file:part.edz` |
-| `PART.EDZ` | `@edz-file:part.edz` |
-| `Động cơ.edz` | `@edz-file:động cơ.edz` |
 | `ĐỘNG CƠ.EDZ` | `@edz-file:động cơ.edz` |
-| `Ma\u0301y.edz` (NFD) | `@edz-file:máy.edz` |
-| `Máy.edz` (NFC) | `@edz-file:máy.edz` |
-| `C:\dir\Part.edz` | `@edz-file:part.edz` |
-| `/dir/Part.edz` | `@edz-file:part.edz` |
-| `dir/sub/Part.edz` | `@edz-file:part.edz` |
-| ` Part.edz` | `@edz-file: part.edz` |
-| `a.b.c.edz` | `@edz-file:a.b.c.edz` |
-| `Đ.edz` | `@edz-file:đ.edz` |
-| `\u0131.edz` (dotless i) | `@edz-file:\u0131.edz` |
-| `ß.edz` | `@edz-file:ß.edz` |
+| `Ma\\u0301y.edz` (NFD) | `@edz-file:máy.edz` |
+| `İstanbul.edz` | `@edz-file:İstanbul.edz` (expanding lowercase preserved) |
+| `Istanbul.edz` | `@edz-file:istanbul.edz` |
+| `ıstanbul.edz` | `@edz-file:ıstanbul.edz` |
+| `ẞtraße.edz` | `@edz-file:ßtraße.edz` |
+| `ΟΣ.edz` | `@edz-file:οσ.edz` (per-scalar, not contextual final sigma) |
+| `ÉPLAN.edz` | `@edz-file:éplan.edz` |
 | `電動機.edz` | `@edz-file:電動機.edz` |
 
-Prefix boundary: range is `[prefix, prefix + "\uFFFF")`. `@edz-file:a` matches `a.edz` and `ab.edz`, not `b.edz`.
-
-Note: `filename_key_v1` keeps `đ` (it does not map to `d`). Diacritic-insensitive filename search requires a separate normalized index; it must not rewrite this key.
+**Compatibility is separate and pending:** adding/removing `@edz-file:` between wire and prefixless physical storage does not itself authorize migration or rewrite. Backend, Cloudflare and Windows must explicitly accept the same storage/wire mapping and all shared vectors before the helper is connected to D1 catalogue SQL or any customer flow is enabled.
 
 ## 6. Download DTO consumption
 
