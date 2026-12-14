@@ -264,6 +264,25 @@ namespace Oumijia.CatalogClient.Tests
                 goldenSha == "55b9c827a824c01a0fbeb4c3014def2447ce8d3ef1c8acf599c213509f2e6ce7" &&
                     ManifestParseError(goldenBytes) == "ACCEPTED");
 
+            string watermarkVectorPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixtures", "snapshot_watermark_v1_golden.json");
+            Dictionary<string, object> watermarkVector = Json.Deserialize<Dictionary<string, object>>(
+                File.ReadAllText(watermarkVectorPath, Encoding.UTF8));
+            string keyHex = Convert.ToString(watermarkVector["test_key_hex"], CultureInfo.InvariantCulture);
+            byte[] keyBytes = Enumerable.Range(0, keyHex.Length / 2)
+                .Select(i => Convert.ToByte(keyHex.Substring(i * 2, 2), 16)).ToArray();
+            string snapshotId = Convert.ToString(watermarkVector["snapshot_id"], CultureInfo.InvariantCulture);
+            long watermarkSequence = Convert.ToInt64(watermarkVector["data_watermark_seq"], CultureInfo.InvariantCulture);
+            string watermarkMessage = "oumijia.snapshot-watermark.v1\\0" + snapshotId + "\\0" +
+                watermarkSequence.ToString(CultureInfo.InvariantCulture);
+            byte[] watermarkMac;
+            using (var hmac = new System.Security.Cryptography.HMACSHA256(keyBytes))
+                watermarkMac = hmac.ComputeHash(Encoding.UTF8.GetBytes(watermarkMessage));
+            string computedWatermark = "w1_" + Convert.ToBase64String(watermarkMac)
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            string expectedWatermark = Convert.ToString(watermarkVector["token"], CultureInfo.InvariantCulture);
+            Check("S-P28", "shared HMAC watermark v1 known-answer vector", expectedWatermark,
+                computedWatermark, computedWatermark == expectedWatermark);
+
             byte[] validBytes = BuildManifest(new[] { 1 }, new[] { new string('a', 64) }, new long[] { 120 }, "1.0.0.0", "3");
             string valid = Encoding.UTF8.GetString(validBytes);
             Check("S-P01", "strict canonical manifest accepted", "ACCEPTED",
