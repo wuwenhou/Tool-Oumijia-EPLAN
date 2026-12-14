@@ -757,8 +757,7 @@ namespace Oumijia.CatalogClient.Tests
             mock.SnapshotManifestShaOverride = null;
             Check("E2E-03", "manifest digest mismatch stops before shard transfer",
                 "MANIFEST_HASH_MISMATCH and no shard R2 request",
-                ErrorCode(new CatalogException(badDigestResult.ErrorCode ?? "", badDigestResult.Message ?? "")) +
-                    " R2delta=" + (mock.SnapshotR2Requests - badDigestR2Before),
+                badDigestResult.ErrorCode + " R2delta=" + (mock.SnapshotR2Requests - badDigestR2Before),
                 badDigestResult.ErrorCode == "MANIFEST_HASH_MISMATCH" &&
                     mock.SnapshotR2Requests == badDigestR2Before && CountActive(badDigestDb) == 0);
 
