@@ -22,7 +22,7 @@ CREATE TABLE catalog_records (
     part_key              TEXT    NOT NULL,              -- exact EPLAN key, never rewritten
     part_key_norm         TEXT    NOT NULL,              -- search-only normalization
     filename              TEXT    NOT NULL,
-    filename_key_v1       TEXT    NOT NULL,              -- frozen M1 identity
+    filename_key_v1       TEXT    NOT NULL,              -- pinned Unicode 15.1 candidate; application-computed
     manufacturer_id       TEXT,
     manufacturer_name     TEXT,
     manufacturer_norm     TEXT,
