@@ -16,7 +16,9 @@
     <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1904</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="filename_key_v1_unicode_15_1.json" />
+    <EmbeddedResource Include="filename_key_v1_unicode_15_1.json">
+      <LogicalName>Oumijia.CatalogClient.filename_key_v1_unicode_15_1.json</LogicalName>
+    </EmbeddedResource>
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Security" />
     <Reference Include="System.Net.Http" />
