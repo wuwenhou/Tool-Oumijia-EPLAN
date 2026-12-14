@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Update="Fixtures\snapshot_wire_v3_golden.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\snapshot_watermark_v1_golden.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.IO.Compression" />
