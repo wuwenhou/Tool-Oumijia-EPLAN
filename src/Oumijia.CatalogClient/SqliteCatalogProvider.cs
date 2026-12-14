@@ -112,9 +112,15 @@ namespace Oumijia.CatalogClient
             }
             if (!String.IsNullOrEmpty(query.FilenamePrefix))
             {
-                where.Add("r.filename_key_v1 >= $fp AND r.filename_key_v1 < $fq");
-                args.Add(new KeyValuePair<string, object>("$fp", query.FilenamePrefix));
-                args.Add(new KeyValuePair<string, object>("$fq", query.FilenamePrefix + "\uFFFF"));
+                string filenamePrefix = FilenameIdentity.SearchPrefixV1(query.FilenamePrefix);
+                string filenameUpper = FilenameIdentity.PrefixSuccessor(filenamePrefix);
+                if (filenameUpper == null)
+                    where.Add("r.filename_key_v1 >= $fp AND substr(r.filename_key_v1,1,length($fp))=$fp");
+                else
+                    where.Add("r.filename_key_v1 >= $fp AND r.filename_key_v1 < $fq");
+                args.Add(new KeyValuePair<string, object>("$fp", filenamePrefix));
+                if (filenameUpper != null)
+                    args.Add(new KeyValuePair<string, object>("$fq", filenameUpper));
             }
 
             if (!String.IsNullOrWhiteSpace(query.Text))
