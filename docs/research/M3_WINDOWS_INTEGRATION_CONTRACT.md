@@ -108,7 +108,7 @@ Candidate algorithm:
 4. Do not trim, casefold, remove diacritics or apply compatibility normalization.
 5. Wire key = `@edz-file:` + mapped basename. Prefixless storage candidate = mapped basename without the sentinel.
 
-The table SHA-256 is `6b5d676001ecf42bc03fb53af7332bdee6b000f646f2efdf12d6e` (the exact expected digest is also asserted in code). The application computes the normalized value; D1/SQLite stores and searches it using BINARY semantics. SQL `lower()` is not part of the algorithm.
+The table SHA-256 is `6b5d676001ecf42bc03fb53af7335fe29c076be2bdee6b000f646f2efdf12d6e` (the exact expected digest is also asserted in code). The application computes the normalized value; D1/SQLite stores and searches it using BINARY semantics. SQL `lower()` is not part of the algorithm.
 
 Key conformance vectors include:
 | Input | Expected wire key |
@@ -124,6 +124,8 @@ Key conformance vectors include:
 | `電動機.edz` | `@edz-file:電動機.edz` |
 
 **Compatibility is separate and pending:** adding/removing `@edz-file:` between wire and prefixless physical storage does not itself authorize migration or rewrite. Backend, Cloudflare and Windows must explicitly accept the same storage/wire mapping and all shared vectors before the helper is connected to D1 catalogue SQL or any customer flow is enabled.
+
+**Historical-key compatibility gate — unresolved:** The shared algorithm does not prove that existing M1/D1 values were generated with this exact rule. Historical rows may have been populated by Python full `str.lower()` or SQLite ASCII-only `lower()`, both of which can differ (for example U+0130 and contextual sigma). Before enabling any reader or export, recompute the candidate key from every authoritative `filename_original` and compare byte-for-byte with the stored `filename_key_v1`. If any mismatch exists, keep customer routes disabled and submit a separately approved versioned reindex/backfill plan. Never silently overwrite existing keys; the no-rewrite compatibility proposal remains unproven.
 
 ## 6. Download DTO consumption
 
