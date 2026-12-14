@@ -232,7 +232,7 @@ namespace Oumijia.CatalogClient.Tests
                     });
                     return;
                 }
-                if (String.IsNullOrEmpty(SnapshotManifestBytes))
+                if (SnapshotManifestBytes == null || SnapshotManifestBytes.Length == 0)
                 {
                     WriteJson(context, 404, new Dictionary<string, object>
                     {
