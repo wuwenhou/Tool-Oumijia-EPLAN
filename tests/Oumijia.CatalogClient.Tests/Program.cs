@@ -318,9 +318,18 @@ namespace Oumijia.CatalogClient.Tests
             Check("S-P13", "non-canonical root property order rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(reordered)), ManifestParseError(Utf8(reordered)) == "MANIFEST_INVALID");
 
-            string numericPayloadRef = valid.Replace("\"payload_ref\":\"opaque-snapshot-shard-00000\"", "\"payload_ref\":\"0\"");
-            Check("S-P21", "numeric-only payload_ref rejected as non-opaque", "MANIFEST_INVALID",
+            string currentPayloadRef = SnapshotPayloadRef(0);
+            string numericPayloadRef = valid.Replace(
+                "\"payload_ref\":\"" + currentPayloadRef + "\"",
+                "\"payload_ref\":\"0\"");
+            Check("S-P21", "numeric-only payload_ref rejected", "MANIFEST_INVALID",
                 ManifestParseError(Utf8(numericPayloadRef)), ManifestParseError(Utf8(numericPayloadRef)) == "MANIFEST_INVALID");
+
+            string wrongVersionPayloadRef = valid.Replace(
+                "\"payload_ref\":\"" + currentPayloadRef + "\"",
+                "\"payload_ref\":\"pr2_AAAAAAAAAAAAAAAAAAAAAA\"");
+            Check("S-P24", "payload_ref with an unsupported version rejected", "MANIFEST_INVALID",
+                ManifestParseError(Utf8(wrongVersionPayloadRef)), ManifestParseError(Utf8(wrongVersionPayloadRef)) == "MANIFEST_INVALID");
 
             byte[] emptyManifest = BuildManifest(Array.Empty<int>(), Array.Empty<string>(), Array.Empty<long>(), "1.0.0.0", "3");
             Check("S-P22", "empty snapshot manifest rejected", "MANIFEST_INVALID",
@@ -1158,7 +1167,7 @@ namespace Oumijia.CatalogClient.Tests
 
         private static string SnapshotPayloadRef(int shardNumber)
         {
-            return "opaque-snapshot-shard-" + shardNumber.ToString("D5", CultureInfo.InvariantCulture);
+            return "pr1_" + shardNumber.ToString("D22", CultureInfo.InvariantCulture);
         }
 
         private static byte[] BuildManifest(int[] shardRows, string[] shas, long[] sizes, string minClient, string schema,
