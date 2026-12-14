@@ -60,6 +60,14 @@ namespace Oumijia.CatalogClient.Tests
                 p.UpsertRecord(Rec("R10", "V10", "P10", "A10", "PREFIX-AB", "ab.edz", "Synthetic", "Prefix ab", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
                 p.UpsertRecord(Rec("R11", "V11", "P11", "A11", "PREFIX-B", "b.edz", "Synthetic", "Prefix b", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
 
+                var badFilenameKey = Rec("BAD-FILENAME", "VBAD", "PBAD", "ABAD", "BAD-KEY", "real-name.edz", "Synthetic", "bad identity", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true);
+                badFilenameKey.FilenameKeyV1 = "@edz-file:wrong-name.edz";
+                bool badKeyRejected = false;
+                try { p.UpsertRecord(badFilenameKey); }
+                catch (CatalogException ex) { badKeyRejected = ex.ErrorCode == "INVALID_FILENAME_KEY_V1"; }
+                Check("P-28", "provider rejects a filename key inconsistent with filename",
+                    "INVALID_FILENAME_KEY_V1", badKeyRejected ? "INVALID_FILENAME_KEY_V1" : "NOT_REJECTED", badKeyRejected);
+
                 Check("P-01", "exact part key preserves canonical value",
                     "1 result, 6ES7 215-1AG40-0XB0",
                     Describe(p.Search(new CatalogQuery { ExactPartKey = "6ES7 215-1AG40-0XB0" })),
