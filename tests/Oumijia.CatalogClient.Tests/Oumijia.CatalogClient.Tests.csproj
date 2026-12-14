@@ -9,6 +9,9 @@
     <RootNamespace>Oumijia.CatalogClient.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Fixtures\snapshot_wire_v3_golden.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.Web.Extensions" />
     <ProjectReference Include="..\..\src\Oumijia.CatalogClient\Oumijia.CatalogClient.csproj" />
