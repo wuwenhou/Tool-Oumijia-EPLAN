@@ -33,6 +33,8 @@ namespace Oumijia.CatalogClient.Tests
                 using (var mock = new MockWorker()) RunSnapshotTests(mock);
                 Section("C. Download client");
                 using (var mock = new MockWorker()) RunDownloadTests(mock);
+                Section("D. End-to-end local mock workflow");
+                using (var mock = new MockWorker()) RunEndToEndWorkflow(mock);
             }
             finally { try { Directory.Delete(_work, true); } catch { } }
 
@@ -609,6 +611,119 @@ namespace Oumijia.CatalogClient.Tests
                 entry.CopyTo(output);
                 return output.ToArray();
             }
+        }
+
+        // ================================================================ local end-to-end workflow
+        // Exercises the isolated library against one loopback-only mock service:
+        // snapshot bootstrap -> local search -> License Key activation -> version-scoped
+        // authorization -> verified EDZ download. This is not a Tool runtime test.
+        private static void RunEndToEndWorkflow(MockWorker mock)
+        {
+            string active = Path.Combine(_work, "e2e-active-catalog.db");
+            SqliteCatalogProvider.CreateDatabase(active, new CatalogProviderOptions(), true);
+
+            long shardRows; string shardSha; long shardSize;
+            byte[] shard = MakeShardDb(0, 0, 1, out shardRows, out shardSha, out shardSize);
+            mock.SnapshotManifestBytes = BuildManifest(
+                new[] { (int)shardRows },
+                new[] { shardSha },
+                new[] { shardSize },
+                "1.0.0.0",
+                "3");
+            mock.SnapshotShards[SnapshotPayloadRef(0)] = shard;
+
+            SnapshotApplyResult sync = new SnapshotBootstrapper().Apply(
+                Descriptor(mock.SnapshotManifestBytes),
+                new MockSnapshotTransport(mock),
+                Options(active, "1.0.0.0"),
+                CancellationToken.None);
+
+            CatalogRecord selected = null;
+            long localRows = 0;
+            if (sync.Applied)
+            {
+                using (var provider = new SqliteCatalogProvider(active))
+                {
+                    localRows = provider.Count();
+                    CatalogQueryResult search = provider.Search(new CatalogQuery
+                    {
+                        ExactPartKey = "SHARD0-PART-1"
+                    });
+                    if (search.Items.Count == 1) selected = search.Items[0];
+                }
+            }
+
+            Check("E2E-01", "snapshot is installed and indexed record is searchable",
+                "applied + one row + exact part key returns version V1",
+                "applied=" + sync.Applied + " error=" + sync.ErrorCode + " rows=" + localRows +
+                    " version=" + (selected == null ? "<none>" : selected.VersionId),
+                sync.Applied && localRows == 1 && selected != null &&
+                    selected.VersionId == "V1" && selected.DownloadCapable &&
+                    selected.RelationType == CatalogRelationType.Primary);
+
+            if (selected == null)
+            {
+                Check("E2E-02", "License Key activation and verified download use the searched record",
+                    "not attempted because snapshot/search gate failed", "BLOCKED",
+                    false);
+                return;
+            }
+
+            // The download authorization must use the opaque version_id returned by
+            // the installed catalogue row, not a filename, hash or Telegram locator.
+            mock.VersionId = selected.VersionId;
+            mock.EdzBytes = Encoding.UTF8.GetBytes("synthetic-edz-payload-for-local-end-to-end-test");
+            string downloadFolder = Path.Combine(_work, "e2e-downloads");
+            Directory.CreateDirectory(downloadFolder);
+            R2DownloadResult downloaded = null;
+            Exception downloadError = null;
+
+            using (var worker = new WorkerClient(new WorkerClientOptions
+            {
+                BaseUrl = mock.BaseUrl,
+                AllowedHosts = new[] { "127.0.0.1" }
+            }))
+            {
+                SessionActivation session = worker.Activate(
+                    mock.LicenseKey,
+                    "e2e-device-installation",
+                    "1.0.0.0");
+                DownloadAuthorization authorization = worker.AuthorizeDownload(
+                    session.SessionToken,
+                    selected.VersionId,
+                    "e2e-idempotency-0001");
+
+                try
+                {
+                    downloaded = new R2Downloader(new R2DownloadOptions
+                    {
+                        AllowedHosts = new[] { "127.0.0.1" }
+                    }).DownloadAsync(
+                        authorization,
+                        downloadFolder,
+                        selected.FileName,
+                        null,
+                        () => worker.GetDownloadAuthorization(session.SessionToken, authorization),
+                        CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    downloadError = ex;
+                }
+            }
+
+            bool fileVerified = downloaded != null &&
+                File.Exists(downloaded.FinalPath) &&
+                downloaded.Sha256 == mock.EdzSha &&
+                downloaded.SizeBytes == mock.EdzBytes.Length;
+            bool requestedVersion = mock.LastAuthorizationBody != null &&
+                mock.LastAuthorizationBody.Contains("\"" + selected.VersionId + "\"");
+
+            Check("E2E-02", "License Key activation -> version authorization -> verified EDZ download",
+                "same catalogue version_id + correct size/SHA + final file",
+                "version=" + selected.VersionId + " requested=" + requestedVersion +
+                    " verified=" + fileVerified + " error=" + ErrorCode(downloadError),
+                requestedVersion && fileVerified && downloadError == null);
         }
 
         // ================================================================ download
