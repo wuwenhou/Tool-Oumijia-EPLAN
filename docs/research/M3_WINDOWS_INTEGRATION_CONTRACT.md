@@ -136,6 +136,7 @@ Note: `filename_key_v1` keeps `đ` (it does not map to `d`). Diacritic-insensiti
 ## 6. Download DTO consumption
 
 Consumed fields from the Backend API DTO §6 candidate (NOT FROZEN): `version_id`, `Idempotency-Key` header, `download_id`, `state`, reservation `expires_at`, `url`, signed-URL `url_expires_at`, `expected_sha256`, `expected_size_bytes`, optional `content_disposition_filename`, bearer `session_token`; activation inputs `license_key`, `device_id`, `client_version`.
+- **API response envelope:** all successful customer API responses must use `{ api_version: 1, request_id, data, error: null }`; error responses use `data: null` and an `error` object. Payload fields are read only from `data`; root-level legacy response fields are rejected as `WORKER_ENVELOPE_INVALID`. `request_id` must be a non-empty opaque string. The loopback mock uses the same envelope so the harness tests the actual DTO contract.
 
 - **URL is memory-only.** It is never written to SQLite, history, logs, telemetry, crash reports or UI. `Redaction.RedactUrl` keeps scheme/host/path; exceptions never include it.
 - **Persistent opaque IDs:** `version_id` and `download_id` may be stored as opaque strings; the signed URL may not. Session token is DPAPI-stored; License Key is transient and never stored.
@@ -143,8 +144,8 @@ Consumed fields from the Backend API DTO §6 candidate (NOT FROZEN): `version_id
 - **URL policy:** HTTPS only (loopback HTTP in tests), exact host allow-list, no userinfo/fragment, redirects blocked by default, no cross-origin credential forwarding.
 - **Integrity:** size + SHA-256 verified before atomic rename; completion assertion only after local verification.
 - **Not ready:** A `202 RESERVED` response with `url: null` is not downloadable; the client returns `DOWNLOAD_NOT_READY` without contacting R2 and may query `GET /api/v1/downloads/{download_id}` again. The exact R2 URL representation (SigV4 URL vs opaque Worker-resolved reference), URL host allow-list, and optional required-header policy still need Backend/Cloudflare approval (IA-11). The client does not infer URL expiry from generic HTTP status.
-- **Verification:** Current standalone net48 x64 Actions run [49146250038](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/actions/runs/49146250038) passed **TOTAL=111 PASS=111 FAIL=0 SKIP=0** on parser/download code through `3d0e206`; it includes D-01..D-21, including deferred signing, same-download GET renewal, generic HTTP failure handling and unknown-state fail-closed behavior. EPLAN 2022.0.3 integration remains untested on this runner.
-- **Standalone test evidence:** the Windows net48 x64 harness includes 25 strict manifest parser cases (plus S-20 ZIP entry binding) and D-01..D-21 download cases; latest run `49146250038` passed 111/111. EPLAN 2022.0.3 integration remains a separate unrun probe.
+- **Verification:** Latest standalone net48 x64 Actions run [49184205072](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/actions/runs/49184205072) passed **TOTAL=112 PASS=112 FAIL=0 SKIP=0** on code/test HEAD `5619696`; it includes D-01..D-22, including strict versioned API-envelope parsing and rejection of legacy root-level success bodies. Previous DTO-only run [49146250038](https://github.com/wuwenhou/Tool-Oumijia-EPLAN/actions/runs/49146250038) passed 111/111 on `3d0e206`. EPLAN 2022.0.3 integration remains untested on this runner.
+- **Standalone test evidence:** the Windows net48 x64 harness includes 25 strict manifest parser cases (plus S-20 ZIP entry binding) and D-01..D-22 download cases; latest run `49184205072` passed 112/112. EPLAN 2022.0.3 integration remains a separate unrun probe.
 
 ### Parser conformance limits
 
