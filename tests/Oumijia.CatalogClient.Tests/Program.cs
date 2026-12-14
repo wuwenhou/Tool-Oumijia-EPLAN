@@ -59,6 +59,8 @@ namespace Oumijia.CatalogClient.Tests
                 p.UpsertRecord(Rec("R9", "V9", "P9", "A9", "PREFIX-A", "a.edz", "Synthetic", "Prefix a", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
                 p.UpsertRecord(Rec("R10", "V10", "P10", "A10", "PREFIX-AB", "ab.edz", "Synthetic", "Prefix ab", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
                 p.UpsertRecord(Rec("R11", "V11", "P11", "A11", "PREFIX-B", "b.edz", "Synthetic", "Prefix b", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
+                p.UpsertRecord(Rec("R12", "V12", "P12", "A12", "SUPPLEMENTARY-A", "\U00010400.edz", "Synthetic", "Supplementary lower range", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
+                p.UpsertRecord(Rec("R13", "V13", "P13", "A13", "SUPPLEMENTARY-B", "\U00010429.edz", "Synthetic", "Supplementary next scalar", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true));
 
                 var badFilenameKey = Rec("BAD-FILENAME", "VBAD", "PBAD", "ABAD", "BAD-KEY", "real-name.edz", "Synthetic", "bad identity", CatalogValidationLevel.SourceOriginal, CatalogAvailability.Available, true);
                 badFilenameKey.FilenameKeyV1 = "@edz-file:wrong-name.edz";
@@ -67,6 +69,16 @@ namespace Oumijia.CatalogClient.Tests
                 catch (CatalogException ex) { badKeyRejected = ex.ErrorCode == "INVALID_FILENAME_KEY_V1"; }
                 Check("P-28", "provider rejects a filename key inconsistent with filename",
                     "INVALID_FILENAME_KEY_V1", badKeyRejected ? "INVALID_FILENAME_KEY_V1" : "NOT_REJECTED", badKeyRejected);
+
+                var supplementaryPrefix = p.Search(new CatalogQuery { FilenamePrefix = "\U00010400" });
+                Check("P-29", "filename prefix range includes supplementary scalar and excludes its successor",
+                    "R12", String.Join(",", supplementaryPrefix.Items.Select(x => x.CatalogRecordId)),
+                    supplementaryPrefix.Items.Count == 1 && supplementaryPrefix.Items[0].CatalogRecordId == "R12");
+
+                string normalizedSupplementaryPrefix = FilenameIdentity.SearchPrefixV1("\U00010400");
+                string supplementaryUpperBound = FilenameIdentity.PrefixSuccessor(normalizedSupplementaryPrefix);
+                Check("P-30", "supplementary-plane prefix successor advances by Unicode scalar",
+                    "@edz-file:\U00010429", supplementaryUpperBound, supplementaryUpperBound == "@edz-file:\U00010429");
 
                 Check("P-01", "exact part key preserves canonical value",
                     "1 result, 6ES7 215-1AG40-0XB0",
@@ -213,7 +225,9 @@ namespace Oumijia.CatalogClient.Tests
                     { "ẞtraße.edz", "@edz-file:ßtraße.edz" },
                     { "ßtraße.edz", "@edz-file:ßtraße.edz" },
                     { "ΟΣ.edz", "@edz-file:οσ.edz" },
-                    { "ÉPLAN.edz", "@edz-file:éplan.edz" }
+                    { "ÉPLAN.edz", "@edz-file:éplan.edz" },
+                    { "\U00010400.edz", "@edz-file:\U00010428.edz" },
+                    { "\U00010428.edz", "@edz-file:\U00010428.edz" }
                 };
                 int vi = 0;
                 foreach (var kv in filenameVectors)
@@ -226,7 +240,7 @@ namespace Oumijia.CatalogClient.Tests
                     String.Equals(FilenameIdentity.StoredKeyV1(kv.Key),
                         kv.Value.Substring(FilenameIdentity.Prefix.Length), StringComparison.Ordinal));
                 Check("P-27", "all shared vectors produce matching prefixless storage keys",
-                    "22/22", storedKeysMatch ? "22/22" : "MISMATCH", storedKeysMatch);
+                    "24/24", storedKeysMatch ? "24/24" : "MISMATCH", storedKeysMatch);
 
                 var prefixA = p.Search(new CatalogQuery { FilenamePrefix = "@edz-file:a" });
                 var prefixIds = prefixA.Items.Select(x => x.CatalogRecordId).OrderBy(x => x).ToList();
