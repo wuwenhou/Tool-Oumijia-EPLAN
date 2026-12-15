@@ -1049,7 +1049,7 @@ namespace Oumijia.CatalogClient.Tests
                 ready.IdempotencyKey == pending.IdempotencyKey && deferredResult.Sha256 == mock.EdzSha &&
                 mock.LastIdempotencyKey == "idem-deferred-01" && mock.R2Requests == r2BeforeDeferred + 1);
 
-            // D-22: bounded 202 polling must GET the same reservation, never POST a replacement.
+            // D-34: bounded 202 polling must GET the same reservation, never POST a replacement.
             mock.DeferUrlSigning = true;
             mock.DeferredGetResponsesRemaining = 2;
             mock.DeferredGetState = null;
@@ -1073,7 +1073,7 @@ namespace Oumijia.CatalogClient.Tests
                 mock.DeferUrlSigning = false;
                 mock.DeferredGetResponsesRemaining = 0;
             }
-            Check("D-22", "bounded 202 poller waits for URL on same reservation",
+            Check("D-34", "bounded 202 poller waits for URL on same reservation",
                 "same ID/key/hash/size, 3 GETs, exactly 1 create",
                 "GET delta=" + (mock.DownloadGetRequests - getBeforePoll) + ", create delta=" + (mock.DownloadCreateRequests - createBeforePoll),
                 polled != null && polled.State == "DOWNLOADING" &&
@@ -1083,7 +1083,7 @@ namespace Oumijia.CatalogClient.Tests
                 mock.DownloadCreateRequests - createBeforePoll == 1 &&
                 mock.LastIdempotencyKey == "idem-poller-01");
 
-            // D-23: timeout is bounded and does not trigger a second reservation.
+            // D-35: timeout is bounded and does not trigger a second reservation.
             mock.DeferUrlSigning = true;
             mock.DeferredGetResponsesRemaining = 1000;
             int createBeforeTimeout = mock.DownloadCreateRequests;
@@ -1106,12 +1106,12 @@ namespace Oumijia.CatalogClient.Tests
                 mock.DeferUrlSigning = false;
                 mock.DeferredGetResponsesRemaining = 0;
             }
-            Check("D-23", "202 poller obeys caller timeout without creating a replacement",
+            Check("D-35", "202 poller obeys caller timeout without creating a replacement",
                 "DOWNLOAD_URL_WAIT_TIMEOUT", ErrorCode(waitTimeout),
                 ErrorCode(waitTimeout) == "DOWNLOAD_URL_WAIT_TIMEOUT" &&
                 mock.DownloadCreateRequests - createBeforeTimeout == 1);
 
-            // D-24: cancellation interrupts the wait and is not converted into WORKER_TIMEOUT.
+            // D-36: cancellation interrupts the wait and is not converted into WORKER_TIMEOUT.
             mock.DeferUrlSigning = true;
             mock.DeferredGetResponsesRemaining = 1000;
             Exception cancelledWait = null;
@@ -1134,11 +1134,11 @@ namespace Oumijia.CatalogClient.Tests
                 mock.DeferUrlSigning = false;
                 mock.DeferredGetResponsesRemaining = 0;
             }
-            Check("D-24", "202 poller honors cancellation",
+            Check("D-36", "202 poller honors cancellation",
                 "OperationCanceledException", cancelledWait == null ? "" : cancelledWait.GetType().Name,
                 cancelledWait is OperationCanceledException);
 
-            // D-25: an expired reservation is terminal before another GET can be attempted.
+            // D-37: an expired reservation is terminal before another GET can be attempted.
             mock.DeferUrlSigning = true;
             Exception expiredWait = null;
             int getBeforeExpiredWait = mock.DownloadGetRequests;
@@ -1157,11 +1157,11 @@ namespace Oumijia.CatalogClient.Tests
                 }
             }
             finally { mock.DeferUrlSigning = false; }
-            Check("D-25", "202 poller stops at reservation expiry",
+            Check("D-37", "202 poller stops at reservation expiry",
                 "RESERVATION_EXPIRED, no GET", ErrorCode(expiredWait),
                 ErrorCode(expiredWait) == "RESERVATION_EXPIRED" && mock.DownloadGetRequests == getBeforeExpiredWait);
 
-            // D-26: a terminal COMMITTED state is not treated as deferred URL issuance.
+            // D-38: a terminal COMMITTED state is not treated as deferred URL issuance.
             mock.DeferUrlSigning = true;
             mock.DeferredGetState = "COMMITTED";
             Exception committedWait = null;
@@ -1179,11 +1179,11 @@ namespace Oumijia.CatalogClient.Tests
                 }
             }
             finally { mock.DeferUrlSigning = false; mock.DeferredGetState = null; }
-            Check("D-26", "202 poller treats COMMITTED as terminal",
+            Check("D-38", "202 poller treats COMMITTED as terminal",
                 "DOWNLOAD_ALREADY_COMMITTED", ErrorCode(committedWait),
                 ErrorCode(committedWait) == "DOWNLOAD_ALREADY_COMMITTED");
 
-            // D-27: a non-retryable Worker terminal error is surfaced, not polled again.
+            // D-39: a non-retryable Worker terminal error is surfaced, not polled again.
             mock.DeferUrlSigning = true;
             mock.DeferredGetErrorCode = "RESERVATION_NOT_ACTIVE";
             int getBeforeReleased = mock.DownloadGetRequests;
@@ -1202,11 +1202,11 @@ namespace Oumijia.CatalogClient.Tests
                 }
             }
             finally { mock.DeferUrlSigning = false; mock.DeferredGetErrorCode = null; }
-            Check("D-27", "202 poller stops on released reservation",
+            Check("D-39", "202 poller stops on released reservation",
                 "RESERVATION_NOT_ACTIVE, one GET", ErrorCode(releasedWait),
                 ErrorCode(releasedWait) == "RESERVATION_NOT_ACTIVE" && mock.DownloadGetRequests - getBeforeReleased == 1);
 
-            // D-28: DOWNLOADING is not enough if the Worker omitted the signed URL.
+            // D-40: DOWNLOADING is not enough if the Worker omitted the signed URL.
             mock.DeferUrlSigning = true;
             mock.DeferredGetReturnsMissingUrl = true;
             Exception missingPolledUrl = null;
@@ -1224,11 +1224,11 @@ namespace Oumijia.CatalogClient.Tests
                 }
             }
             finally { mock.DeferUrlSigning = false; mock.DeferredGetReturnsMissingUrl = false; }
-            Check("D-28", "202 poller fails closed when DOWNLOADING has no URL",
+            Check("D-40", "202 poller fails closed when DOWNLOADING has no URL",
                 "DOWNLOAD_URL_MISSING", ErrorCode(missingPolledUrl),
                 ErrorCode(missingPolledUrl) == "DOWNLOAD_URL_MISSING");
 
-            // D-29: DOWNLOADING must include a valid URL expiry.
+            // D-41: DOWNLOADING must include a valid URL expiry.
             mock.DeferUrlSigning = true;
             mock.DeferredGetReturnsMissingUrlExpiry = true;
             Exception missingPolledExpiry = null;
@@ -1246,7 +1246,7 @@ namespace Oumijia.CatalogClient.Tests
                 }
             }
             finally { mock.DeferUrlSigning = false; mock.DeferredGetReturnsMissingUrlExpiry = false; }
-            Check("D-29", "202 poller fails closed when signed URL expiry is absent",
+            Check("D-41", "202 poller fails closed when signed URL expiry is absent",
                 "DOWNLOAD_URL_EXPIRY_MISSING", ErrorCode(missingPolledExpiry),
                 ErrorCode(missingPolledExpiry) == "DOWNLOAD_URL_EXPIRY_MISSING");
 
