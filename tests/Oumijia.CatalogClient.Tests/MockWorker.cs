@@ -41,6 +41,12 @@ namespace Oumijia.CatalogClient.Tests
         public bool RejectAuthorizeAsReservationExpired;
         public bool DeferUrlSigning;
         public bool UseApiEnvelope = true;
+        public string CreateErrorCode;
+        public int CreateErrorStatus = 400;
+        public bool DelayResponses;
+        public int DelayMs = 2000;
+        public string LastCommitBody;
+        public bool Released;
 
         public byte[] SnapshotManifestBytes;
         public string SnapshotManifestShaOverride;
@@ -82,6 +88,7 @@ namespace Oumijia.CatalogClient.Tests
 
         private void Handle(HttpListenerContext context)
         {
+            if (DelayResponses) Thread.Sleep(DelayMs);
             string path = context.Request.Url.AbsolutePath;
             lock (Requests) Requests.Add(context.Request.HttpMethod + " " + path);
             if (path == "/api/v1/session/activate" && context.Request.HttpMethod == "POST")
@@ -112,6 +119,19 @@ namespace Oumijia.CatalogClient.Tests
                 if (!String.Equals(context.Request.Headers["Authorization"], "Bearer " + SessionToken, StringComparison.Ordinal))
                 {
                     WriteJson(context, 401, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "UNAUTHORIZED" } });
+                    return;
+                }
+                if (!String.IsNullOrEmpty(CreateErrorCode))
+                {
+                    WriteJson(context, CreateErrorStatus, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object>
+                        {
+                            ["code"] = CreateErrorCode,
+                            ["message"] = "mock error " + CreateErrorCode,
+                            ["retryable"] = CreateErrorStatus == 503 || CreateErrorStatus == 429
+                        }
+                    });
                     return;
                 }
                 if (RejectAuthorizeAsReservationExpired)
@@ -147,6 +167,19 @@ namespace Oumijia.CatalogClient.Tests
                     return;
                 }
                 WriteJson(context, 201, DownloadResponse("DOWNLOADING"));
+                return;
+            }
+            if (path.StartsWith("/api/v1/downloads/", StringComparison.Ordinal) &&
+                context.Request.HttpMethod == "POST" && path.EndsWith("/commit", StringComparison.Ordinal))
+            {
+                LastCommitBody = ReadBody(context);
+                WriteJson(context, 200, new Dictionary<string, object> { ["state"] = "COMMITTED" });
+                return;
+            }
+            if (path.StartsWith("/api/v1/downloads/", StringComparison.Ordinal) && context.Request.HttpMethod == "DELETE")
+            {
+                Released = true;
+                WriteJson(context, 200, new Dictionary<string, object> { ["state"] = "RELEASED" });
                 return;
             }
             if (path.StartsWith("/api/v1/downloads/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")

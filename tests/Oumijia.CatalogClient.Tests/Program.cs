@@ -1122,6 +1122,66 @@ namespace Oumijia.CatalogClient.Tests
             // D-15 retry keeps the idempotency key.
             Check("D-15", "retry uses the same idempotency key",
                 "idem-test-1", mock.LastIdempotencyKey, mock.LastIdempotencyKey == "idem-test-1");
+
+            // D-25 commit only the locally verified sha/size.
+            DownloadAuthorization commitAuth = Auth(mock);
+            R2DownloadResult commitFile = downloader.DownloadAsync(commitAuth, folder, "commit.edz", null, () => Auth(mock), CancellationToken.None).GetAwaiter().GetResult();
+            string commitState;
+            using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                commitState = worker.CommitDownload(mock.SessionToken, commitAuth, commitFile.Sha256, commitFile.SizeBytes);
+            Check("D-25", "commit sends verified sha/size", "COMMITTED + sha in body",
+                commitState + " " + mock.LastCommitBody,
+                commitState == "COMMITTED" && mock.LastCommitBody.Contains(commitFile.Sha256));
+
+            // D-26 release reservation.
+            using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                worker.ReleaseDownload(mock.SessionToken, commitAuth);
+            Check("D-26", "release reservation", "true", mock.Released, mock.Released);
+
+            // D-27 connection refused.
+            using (var refused = new WorkerClient(new WorkerClientOptions { BaseUrl = "https://nonexistent.invalid", AllowedHosts = new[] { "nonexistent.invalid" }, TimeoutMs = 5000 }))
+            {
+                Exception refusedError = null;
+                try { refused.Activate(mock.LicenseKey, "d", "1.0.0.0"); } catch (Exception ex) { refusedError = ex; }
+                Check("D-27", "connection refused -> WORKER_UNAVAILABLE", "WORKER_UNAVAILABLE",
+                    ErrorCode(refusedError), ErrorCode(refusedError) == "WORKER_UNAVAILABLE");
+            }
+
+            // D-28 bounded timeout.
+            mock.DelayResponses = true; mock.DelayMs = 400;
+            try
+            {
+                using (var slow = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" }, TimeoutMs = 100 }))
+                {
+                    Exception timeoutError = null;
+                    try { slow.Activate(mock.LicenseKey, "d", "1.0.0.0"); } catch (Exception ex) { timeoutError = ex; }
+                    Check("D-28", "timeout -> WORKER_TIMEOUT", "WORKER_TIMEOUT",
+                        ErrorCode(timeoutError), ErrorCode(timeoutError) == "WORKER_TIMEOUT");
+                }
+            }
+            finally { mock.DelayResponses = false; System.Threading.Thread.Sleep(500); }
+
+            // D-29..D-31 Worker error mapping (server quota/license gate stays authoritative).
+            using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+            {
+                mock.CreateErrorCode = "INTERNAL"; mock.CreateErrorStatus = 500;
+                Exception internalError = null;
+                try { worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-err-1"); } catch (Exception ex) { internalError = ex; }
+                Check("D-29", "500 INTERNAL mapped", "INTERNAL", ErrorCode(internalError), ErrorCode(internalError) == "INTERNAL");
+
+                mock.CreateErrorCode = "LICENSE_REQUIRED"; mock.CreateErrorStatus = 403;
+                Exception licenseError = null;
+                try { worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-err-2"); } catch (Exception ex) { licenseError = ex; }
+                Check("D-30", "403 LICENSE_REQUIRED mapped (quota/license gate)", "LICENSE_REQUIRED",
+                    ErrorCode(licenseError), ErrorCode(licenseError) == "LICENSE_REQUIRED");
+
+                mock.CreateErrorCode = "CACHE_PENDING"; mock.CreateErrorStatus = 503;
+                Exception cacheError = null;
+                try { worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-err-3"); } catch (Exception ex) { cacheError = ex; }
+                Check("D-31", "503 CACHE_PENDING mapped as retryable", "CACHE_PENDING",
+                    ErrorCode(cacheError), ErrorCode(cacheError) == "CACHE_PENDING");
+                mock.CreateErrorCode = null;
+            }
         }
 
         // ================================================================= helpers

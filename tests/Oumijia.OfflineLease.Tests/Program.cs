@@ -267,7 +267,7 @@ namespace Oumijia.OfflineLease.Tests
             bool noPrivateApi = typeof(DeviceKeyStore).GetProperties().All(p => !p.Name.ToLowerInvariant().Contains("private")) &&
                                typeof(DeviceKeyStore).GetMethods().All(m => !m.Name.ToLowerInvariant().Contains("private"));
             Check("K-14", "private key is DPAPI-protected and not exposed", "dpapi=true/privateApi=false",
-                "dpapi=" + dpapiMagic + "/privateApi=" + !noPrivateApi, dpapiMagic && noPrivateApi);
+                "dpapi=" + dpapiMagic + "/privateApiExposed=" + !noPrivateApi, dpapiMagic && noPrivateApi);
 
             DeviceKeyInfo rotated = keys.Rotate(clock.NowUtc.AddHours(1));
             bool bothActive = keys.ActivePublicKeys(clock.NowUtc).Any(k => k.KeyId == info.KeyId) &&
@@ -282,6 +282,12 @@ namespace Oumijia.OfflineLease.Tests
             PlatformKeyProbeResult probe = DeviceKeyStore.ProbePlatformKeyStore();
             Console.WriteLine("PROBE cng=" + probe.CngEcdsaP256Created + " tpm=" + probe.TpmKeyCreated + " detail=" + probe.Detail);
             Check("K-18", "platform probe reports no CNG Ed25519", false, probe.CngEd25519Supported, !probe.CngEd25519Supported);
+            Dictionary<string, string> wire = DeviceProof.Create(keys, "gr", "dl", "nonce-abcdefgh", clock.NowUtc).ToOfflineHeaders("oumj-lease1.x.y");
+            Check("K-19", "canonical Offline Lease header set", "4 headers, no key-id header",
+                String.Join(",", wire.Keys.OrderBy(k => k)),
+                wire.Count == 4 && wire.ContainsKey("X-OUMIJIA-Offline-Lease") && wire.ContainsKey("X-OUMIJIA-Device-Proof") &&
+                wire.ContainsKey("X-OUMIJIA-Device-Nonce") && wire.ContainsKey("X-OUMIJIA-Device-Timestamp") &&
+                !wire.ContainsKey("X-OUMIJIA-Device-Key-Id"));
         }
 
         // ==================================================== download id / quota
@@ -310,16 +316,17 @@ namespace Oumijia.OfflineLease.Tests
             Check("Q-08", "duplicate completion does not double count", 0, client.LocalRemainingForUi(), client.LocalRemainingForUi() == 0);
 
             LeaseStatusResult active = client.EvaluateStatus(new LeaseStatusContext { LocalRemaining = 5 });
-            Check("Q-09", "ACTIVE", LeaseStatus.ACTIVE, active.Status, active.Status == LeaseStatus.ACTIVE);
+            Check("Q-09", "ACTIVE", "ACTIVE/canDownload=true", active.Status + "/" + active.CanStartNewDownload, active.Status == LeaseStatus.ACTIVE && active.CanStartNewDownload);
             Check("Q-10", "LIMIT_REACHED", LeaseStatus.LIMIT_REACHED,
                 client.EvaluateStatus(new LeaseStatusContext { LocalRemaining = 0 }).Status,
                 client.EvaluateStatus(new LeaseStatusContext { LocalRemaining = 0 }).Status == LeaseStatus.LIMIT_REACHED);
             Check("Q-11", "WORKER_UNAVAILABLE when Worker is down but Internet is up", LeaseStatus.WORKER_UNAVAILABLE,
                 client.EvaluateStatus(new LeaseStatusContext { WorkerAvailable = false, InternetAvailable = true, LocalRemaining = 5 }).Status,
                 client.EvaluateStatus(new LeaseStatusContext { WorkerAvailable = false, InternetAvailable = true, LocalRemaining = 5 }).Status == LeaseStatus.WORKER_UNAVAILABLE);
-            Check("Q-12", "OFFLINE_ONLY when Internet is down", LeaseStatus.OFFLINE_ONLY,
-                client.EvaluateStatus(new LeaseStatusContext { InternetAvailable = false, LocalRemaining = 5 }).Status,
-                client.EvaluateStatus(new LeaseStatusContext { InternetAvailable = false, LocalRemaining = 5 }).Status == LeaseStatus.OFFLINE_ONLY);
+            LeaseStatusResult offline = client.EvaluateStatus(new LeaseStatusContext { InternetAvailable = false, LocalRemaining = 5 });
+            Check("Q-12", "OFFLINE_ONLY when Internet is down (no new download)", "OFFLINE_ONLY/canDownload=false",
+                offline.Status + "/" + offline.CanStartNewDownload,
+                offline.Status == LeaseStatus.OFFLINE_ONLY && !offline.CanStartNewDownload);
             Check("Q-13", "R2_UNAVAILABLE is distinct from Worker down", LeaseStatus.R2_UNAVAILABLE,
                 client.EvaluateStatus(new LeaseStatusContext { R2Available = false, LocalRemaining = 5 }).Status,
                 client.EvaluateStatus(new LeaseStatusContext { R2Available = false, LocalRemaining = 5 }).Status == LeaseStatus.R2_UNAVAILABLE);

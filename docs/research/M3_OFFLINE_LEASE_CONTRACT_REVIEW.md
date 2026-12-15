@@ -99,6 +99,16 @@
 
 Recommendation: either (a) require the issuer to never re-issue a different sequence for the same identity, or (b) include `sequence` in the dedupe key while keeping the golden `event_id` rule unchanged. Windows keeps the golden rule and documents this nuance (test V-10 shows equal event IDs for sequence 10 and 11).
 
-## 3. Safety boundary
+## 3. 2026-12-15 backend update ACK (protocol @ `2000735`)
+
+The License Server branch now specifies the previously missing items. Revised verdicts:
+
+- **Item 4 (device proof headers) → ACCEPT.** §14.2 fixes the canonical set: `X-OUMIJIA-Offline-Lease`, `X-OUMIJIA-Device-Proof`, `X-OUMIJIA-Device-Nonce`, `X-OUMIJIA-Device-Timestamp`; signature is unpadded Base64URL; timestamp is canonical ASCII decimal Unix seconds; nonce is stable for retries of one download and consumed once by D1. Windows removed the extra key-id header from the wire (kept locally only).
+- **Item 9 (outage semantics) → ACCEPT.** §14.4 now states: Ubuntu unavailable + Worker/D1/R2/Internet available → a not-expired valid grant may continue downloads within remaining credits, reconciliation retried on the 12-hour cadence, revocation not instantaneous; Worker/D1 unavailable → no new reservation, retryable, never fall back to the local counter; R2 unavailable/integrity failure → no bytes, release/expire the uncommitted reservation; customer Internet unavailable → no new remote download, and the Offline Lease does not imply offline access to uncached R2 objects. Windows corrected its offline message accordingly (no download while offline).
+- **Item 6 (device identity) → partially ACCEPT.** §14.3 states `device_hash` is an identifier and is **not mathematically derived** from the public key; enrolment binds `(license_id, device_hash, public_key_hex)` only after an online session proves the same license/device, and the Worker never accepts the mapping from a customer request. Still open: whether the DPAPI-protected Ed25519 fallback is accepted (CNG has no Ed25519 on this platform), rebind/rotation policy, and §14.5's revocation `kid` (explicitly "decision required before freeze").
+- **New inconsistency to resolve:** an earlier section says on License Server outage downloads "fail closed (no reserve/commit/release; return retryable 503)", while §14.4 says a valid grant may continue downloads during an Ubuntu outage. §14 is declared canonical, but the owner should reconcile the wording.
+- The `event_id` excludes `sequence` finding remains unchanged.
+
+## 4. Safety boundary
 
 No protocol or golden vector was modified. No production key, License Key, API, R2 object, Telegram session, customer data or production service was used. Windows implementation is isolated in `Oumijia.OfflineLease` and not referenced by the Tool runtime.

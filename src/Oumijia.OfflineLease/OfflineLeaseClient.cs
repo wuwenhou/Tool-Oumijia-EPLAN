@@ -49,6 +49,7 @@ namespace Oumijia.OfflineLease
         public string Message { get; set; }
         public bool RevocationPending { get; set; }
         public DateTime? LeaseExpiresAtUtc { get; set; }
+        public bool CanStartNewDownload { get; set; }
     }
 
     public sealed class DeviceKeyEnrollmentResult
@@ -216,7 +217,7 @@ namespace Oumijia.OfflineLease
                 return Status(LeaseStatus.REAUTH_REQUIRED, OutageDetail.None, "Cần kích hoạt/kết nối lại kho EDZ.", pending, expires);
 
             if (!context.InternetAvailable)
-                return Status(LeaseStatus.OFFLINE_ONLY, OutageDetail.InternetUnavailable, "Không có Internet; chỉ tìm kiếm offline và dùng lease còn hiệu lực.", pending, expires);
+                return Status(LeaseStatus.OFFLINE_ONLY, OutageDetail.InternetUnavailable, "Không có Internet; không thể tải mới. Chỉ tìm kiếm trên catalog đã đồng bộ.", pending, expires);
             if (!context.WorkerAvailable)
                 return Status(LeaseStatus.WORKER_UNAVAILABLE, OutageDetail.WorkerUnavailable, "Máy chủ OUMIJIA không phản hồi.", pending, expires);
             if (!context.R2Available)
@@ -227,7 +228,7 @@ namespace Oumijia.OfflineLease
                 return Status(LeaseStatus.REAUTH_REQUIRED, OutageDetail.LicenseServerUnavailable, "License Server không khả dụng; thao tác này cần kết nối lại.", pending, expires);
             return Status(LeaseStatus.ACTIVE,
                 context.LicenseServerAvailable ? OutageDetail.None : OutageDetail.LicenseServerUnavailable,
-                "Lease còn hiệu lực.", pending, expires);
+                "Lease còn hiệu lực.", pending, expires, true);
         }
 
         public ReconciliationResult ReconciliationDue(DateTime nowUtc)
@@ -323,12 +324,12 @@ namespace Oumijia.OfflineLease
         }
 
         private static LeaseStatusResult Status(LeaseStatus status, OutageDetail detail, string message,
-            bool pending = false, DateTime? expires = null)
+            bool pending = false, DateTime? expires = null, bool canDownload = false)
         {
             return new LeaseStatusResult
             {
                 Status = status, Detail = detail, Message = message,
-                RevocationPending = pending, LeaseExpiresAtUtc = expires
+                RevocationPending = pending, LeaseExpiresAtUtc = expires, CanStartNewDownload = canDownload
             };
         }
     }

@@ -303,7 +303,7 @@ namespace Oumijia.CatalogClient
         }
     }
 
-    public sealed class CatalogException : Exception
+    public class CatalogException : Exception
     {
         public CatalogException(string errorCode, string message) : base(message) { ErrorCode = errorCode; }
         public CatalogException(string errorCode, string message, Exception inner) : base(message, inner) { ErrorCode = errorCode; }

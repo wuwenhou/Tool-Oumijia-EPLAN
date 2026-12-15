@@ -102,7 +102,8 @@ namespace Oumijia.CatalogClient
         {
             if (options == null || String.IsNullOrWhiteSpace(options.BaseUrl)) throw new ArgumentException("BaseUrl is required.", "options");
             _options = options;
-            var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            // Never route catalog or signed-URL traffic through an ambient system proxy.
+            var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
             _http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(options.TimeoutMs) };
         }
 
@@ -160,6 +161,27 @@ namespace Oumijia.CatalogClient
             return renewed;
         }
 
+        /// <summary>Completion assertion after local size/SHA verification. Server-side quota commit is authoritative.</summary>
+        public string CommitDownload(string sessionToken, DownloadAuthorization current, string sha256, long sizeBytes)
+        {
+            if (current == null || String.IsNullOrWhiteSpace(current.DownloadId))
+                throw new CatalogException("DOWNLOAD_ID_REQUIRED", "download_id is required.");
+            var body = new Dictionary<string, object> { ["sha256"] = sha256, ["size_bytes"] = sizeBytes };
+            Dictionary<string, object> response = PostJson(
+                "/api/v1/downloads/" + Uri.EscapeDataString(current.DownloadId) + "/commit", body,
+                new Dictionary<string, string> { ["Authorization"] = "Bearer " + sessionToken });
+            return Str(response, "state");
+        }
+
+        /// <summary>Releases the server reservation (no quota charge).</summary>
+        public void ReleaseDownload(string sessionToken, DownloadAuthorization current)
+        {
+            if (current == null || String.IsNullOrWhiteSpace(current.DownloadId))
+                throw new CatalogException("DOWNLOAD_ID_REQUIRED", "download_id is required.");
+            SendJson(HttpMethod.Delete, "/api/v1/downloads/" + Uri.EscapeDataString(current.DownloadId), null,
+                new Dictionary<string, string> { ["Authorization"] = "Bearer " + sessionToken });
+        }
+
         private static DownloadAuthorization ParseDownloadAuthorization(Dictionary<string, object> response, string idempotencyKey)
         {
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -197,6 +219,8 @@ namespace Oumijia.CatalogClient
                 throw new CatalogException("URL_INVALID", "Worker base URL is invalid.");
             Uri uri = CatalogUrlPolicy.Validate(new Uri(baseUri, relative).ToString(), _options.AllowedHosts, _options.AllowLoopbackHttp);
             var serializer = new JavaScriptSerializer();
+            try
+            {
             using (var request = new HttpRequestMessage(method, uri))
             {
                 if (body != null)
@@ -240,6 +264,9 @@ namespace Oumijia.CatalogClient
                     return data;
                 }
             }
+            }
+            catch (TaskCanceledException) { throw new CatalogException("WORKER_TIMEOUT", "Worker request timed out."); }
+            catch (HttpRequestException) { throw new CatalogException("WORKER_UNAVAILABLE", "Worker is unavailable."); }
         }
 
         private static string Str(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v, CultureInfo.InvariantCulture) : null; }
@@ -328,6 +355,7 @@ namespace Oumijia.CatalogClient
                 request.Timeout = _options.TimeoutMs;
                 request.ReadWriteTimeout = _options.ReadWriteTimeoutMs;
                 request.KeepAlive = false;
+                request.Proxy = null;
                 if (authorization.RequiredHeaders != null)
                     foreach (var kv in authorization.RequiredHeaders) request.Headers[kv.Key] = kv.Value;
                 if (existing > 0) request.AddRange(existing);

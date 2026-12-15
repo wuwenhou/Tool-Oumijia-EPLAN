@@ -180,15 +180,23 @@ namespace Oumijia.OfflineLease
         public long Timestamp { get; set; }
         public string KeyId { get; set; }
 
+        /// <summary>Canonical device-proof headers only (the lease header is added separately).</summary>
         public Dictionary<string, string> ToHeaders()
         {
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 [DeviceProof.ProofHeader] = Proof ?? "",
                 [DeviceProof.NonceHeader] = Nonce ?? "",
-                [DeviceProof.TimestampHeader] = Timestamp.ToString(CultureInfo.InvariantCulture),
-                [DeviceProof.KeyIdHeader] = KeyId ?? ""
+                [DeviceProof.TimestampHeader] = Timestamp.ToString(CultureInfo.InvariantCulture)
             };
+        }
+
+        /// <summary>All four canonical Offline Lease headers (§14.2).</summary>
+        public Dictionary<string, string> ToOfflineHeaders(string leaseToken)
+        {
+            Dictionary<string, string> headers = ToHeaders();
+            headers[DeviceProof.LeaseHeader] = leaseToken ?? "";
+            return headers;
         }
     }
 
@@ -205,6 +213,7 @@ namespace Oumijia.OfflineLease
     public static class DeviceProof
     {
         public const string Domain = "oumj-device-proof1";
+        public const string LeaseHeader = "X-OUMIJIA-Offline-Lease";
         public const string ProofHeader = "X-OUMIJIA-Device-Proof";
         public const string NonceHeader = "X-OUMIJIA-Device-Nonce";
         public const string TimestampHeader = "X-OUMIJIA-Device-Timestamp";
