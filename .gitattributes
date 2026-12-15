@@ -14,3 +14,5 @@
 
 # Cross-platform shared fixture must stay byte-identical (UTF-8 no BOM, LF, one trailing newline).
 tests/fixtures/*.json text eol=lf
+# Offline-lease golden vectors are shared byte-for-byte with the Backend repository.
+tests/Oumijia.OfflineLease.Tests/Fixtures/*.json text eol=lf
