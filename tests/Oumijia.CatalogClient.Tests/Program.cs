@@ -1063,8 +1063,8 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-01");
-                    polled = worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-01");
+                    polled = worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                         TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(100), 8, CancellationToken.None);
                 }
             }
@@ -1092,10 +1092,10 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-timeout");
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-timeout");
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromMilliseconds(350), TimeSpan.FromMilliseconds(100), 20, CancellationToken.None);
                     }
                     catch (Exception ex) { waitTimeout = ex; }
@@ -1120,10 +1120,10 @@ namespace Oumijia.CatalogClient.Tests
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 using (var cancel = new CancellationTokenSource(150))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-cancel");
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-cancel");
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100), 100, cancel.Token);
                     }
                     catch (Exception ex) { cancelledWait = ex; }
@@ -1146,11 +1146,11 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-expired");
-                    first.ReservationExpiresAtUtc = DateTime.UtcNow.AddMilliseconds(-1);
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-expired");
+                    pollStart.ReservationExpiresAtUtc = DateTime.UtcNow.AddMilliseconds(-1);
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
                     }
                     catch (Exception ex) { expiredWait = ex; }
@@ -1169,10 +1169,10 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-committed");
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-committed");
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
                     }
                     catch (Exception ex) { committedWait = ex; }
@@ -1192,10 +1192,10 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-released");
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-released");
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
                     }
                     catch (Exception ex) { releasedWait = ex; }
@@ -1214,10 +1214,10 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-missing-url");
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-missing-url");
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
                     }
                     catch (Exception ex) { missingPolledUrl = ex; }
@@ -1236,10 +1236,10 @@ namespace Oumijia.CatalogClient.Tests
             {
                 using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
                 {
-                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-missing-expiry");
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-missing-expiry");
                     try
                     {
-                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
                             TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
                     }
                     catch (Exception ex) { missingPolledExpiry = ex; }
