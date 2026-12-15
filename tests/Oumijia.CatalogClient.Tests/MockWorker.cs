@@ -41,6 +41,14 @@ namespace Oumijia.CatalogClient.Tests
         public string LastAuthorizationBody;
         public bool RejectAuthorizeAsReservationExpired;
         public bool DeferUrlSigning;
+        public int DownloadCreateRequests;
+        public int DownloadGetRequests;
+        public int DeferredGetResponsesRemaining;
+        public string DeferredGetErrorCode;
+        public int DeferredGetErrorStatus = 409;
+        public string DeferredGetState;
+        public bool DeferredGetReturnsMissingUrl;
+        public bool DeferredGetReturnsMissingUrlExpiry;
         public bool UseApiEnvelope = true;
         public string CreateErrorCode;
         public int CreateErrorStatus = 400;
@@ -114,6 +122,7 @@ namespace Oumijia.CatalogClient.Tests
             }
             if (path == "/api/v1/downloads" && context.Request.HttpMethod == "POST")
             {
+                DownloadCreateRequests++;
                 string body = ReadBody(context);
                 LastAuthorizationBody = body;
                 ClientVersionHeaders.Add(context.Request.Headers["X-OUMIJIA-Catalog-Client-Version"] ?? "");
@@ -187,6 +196,7 @@ namespace Oumijia.CatalogClient.Tests
             }
             if (path.StartsWith("/api/v1/downloads/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")
             {
+                DownloadGetRequests++;
                 AuthHeaders.Add(context.Request.Headers["Authorization"] ?? "");
                 if (!String.Equals(context.Request.Headers["Authorization"], "Bearer " + SessionToken, StringComparison.Ordinal))
                 {
@@ -204,8 +214,35 @@ namespace Oumijia.CatalogClient.Tests
                     WriteJson(context, 410, new Dictionary<string, object> { ["error"] = new Dictionary<string, object> { ["code"] = "RESERVATION_EXPIRED" } });
                     return;
                 }
+                if (!String.IsNullOrEmpty(DeferredGetErrorCode))
+                {
+                    WriteJson(context, DeferredGetErrorStatus, new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object>
+                        {
+                            ["code"] = DeferredGetErrorCode,
+                            ["message"] = "mock terminal download error"
+                        }
+                    });
+                    return;
+                }
+                if (DeferredGetResponsesRemaining > 0)
+                {
+                    DeferredGetResponsesRemaining--;
+                    WriteJson(context, 202, new Dictionary<string, object>
+                    {
+                        ["download_id"] = DownloadId,
+                        ["state"] = "RESERVED",
+                        ["expires_at"] = DownloadReservationExpiresAtUtc.ToString("o"),
+                        ["url"] = null
+                    });
+                    return;
+                }
                 LastDownloadUrl = BaseUrl + "/r2/" + Guid.NewGuid().ToString("N");
-                WriteJson(context, 200, DownloadResponse("DOWNLOADING"));
+                Dictionary<string, object> ready = DownloadResponse(DeferredGetState ?? "DOWNLOADING");
+                if (DeferredGetReturnsMissingUrl) ready["url"] = null;
+                if (DeferredGetReturnsMissingUrlExpiry) ready.Remove("url_expires_at");
+                WriteJson(context, 200, ready);
                 return;
             }
             if (path.StartsWith("/r2/", StringComparison.Ordinal) && context.Request.HttpMethod == "GET")

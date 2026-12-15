@@ -1049,6 +1049,207 @@ namespace Oumijia.CatalogClient.Tests
                 ready.IdempotencyKey == pending.IdempotencyKey && deferredResult.Sha256 == mock.EdzSha &&
                 mock.LastIdempotencyKey == "idem-deferred-01" && mock.R2Requests == r2BeforeDeferred + 1);
 
+            // D-22: bounded 202 polling must GET the same reservation, never POST a replacement.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetResponsesRemaining = 2;
+            mock.DeferredGetState = null;
+            mock.DeferredGetErrorCode = null;
+            mock.DeferredGetReturnsMissingUrl = false;
+            mock.DeferredGetReturnsMissingUrlExpiry = false;
+            int createBeforePoll = mock.DownloadCreateRequests;
+            int getBeforePoll = mock.DownloadGetRequests;
+            DownloadAuthorization polled = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-01");
+                    polled = worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                        TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(100), 8, CancellationToken.None);
+                }
+            }
+            finally
+            {
+                mock.DeferUrlSigning = false;
+                mock.DeferredGetResponsesRemaining = 0;
+            }
+            Check("D-22", "bounded 202 poller waits for URL on same reservation",
+                "same ID/key/hash/size, 3 GETs, exactly 1 create",
+                "GET delta=" + (mock.DownloadGetRequests - getBeforePoll) + ", create delta=" + (mock.DownloadCreateRequests - createBeforePoll),
+                polled != null && polled.State == "DOWNLOADING" &&
+                polled.DownloadId == mock.DownloadId && polled.IdempotencyKey == "idem-poller-01" &&
+                polled.ExpectedSha256 == mock.EdzSha && polled.ExpectedSizeBytes == mock.EdzBytes.Length &&
+                mock.DownloadGetRequests - getBeforePoll == 3 &&
+                mock.DownloadCreateRequests - createBeforePoll == 1 &&
+                mock.LastIdempotencyKey == "idem-poller-01");
+
+            // D-23: timeout is bounded and does not trigger a second reservation.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetResponsesRemaining = 1000;
+            int createBeforeTimeout = mock.DownloadCreateRequests;
+            Exception waitTimeout = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-timeout");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromMilliseconds(350), TimeSpan.FromMilliseconds(100), 20, CancellationToken.None);
+                    }
+                    catch (Exception ex) { waitTimeout = ex; }
+                }
+            }
+            finally
+            {
+                mock.DeferUrlSigning = false;
+                mock.DeferredGetResponsesRemaining = 0;
+            }
+            Check("D-23", "202 poller obeys caller timeout without creating a replacement",
+                "DOWNLOAD_URL_WAIT_TIMEOUT", ErrorCode(waitTimeout),
+                ErrorCode(waitTimeout) == "DOWNLOAD_URL_WAIT_TIMEOUT" &&
+                mock.DownloadCreateRequests - createBeforeTimeout == 1);
+
+            // D-24: cancellation interrupts the wait and is not converted into WORKER_TIMEOUT.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetResponsesRemaining = 1000;
+            Exception cancelledWait = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                using (var cancel = new CancellationTokenSource(150))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-cancel");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100), 100, cancel.Token);
+                    }
+                    catch (Exception ex) { cancelledWait = ex; }
+                }
+            }
+            finally
+            {
+                mock.DeferUrlSigning = false;
+                mock.DeferredGetResponsesRemaining = 0;
+            }
+            Check("D-24", "202 poller honors cancellation",
+                "OperationCanceledException", cancelledWait == null ? "" : cancelledWait.GetType().Name,
+                cancelledWait is OperationCanceledException);
+
+            // D-25: an expired reservation is terminal before another GET can be attempted.
+            mock.DeferUrlSigning = true;
+            Exception expiredWait = null;
+            int getBeforeExpiredWait = mock.DownloadGetRequests;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-expired");
+                    first.ReservationExpiresAtUtc = DateTime.UtcNow.AddMilliseconds(-1);
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
+                    }
+                    catch (Exception ex) { expiredWait = ex; }
+                }
+            }
+            finally { mock.DeferUrlSigning = false; }
+            Check("D-25", "202 poller stops at reservation expiry",
+                "RESERVATION_EXPIRED, no GET", ErrorCode(expiredWait),
+                ErrorCode(expiredWait) == "RESERVATION_EXPIRED" && mock.DownloadGetRequests == getBeforeExpiredWait);
+
+            // D-26: a terminal COMMITTED state is not treated as deferred URL issuance.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetState = "COMMITTED";
+            Exception committedWait = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-committed");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
+                    }
+                    catch (Exception ex) { committedWait = ex; }
+                }
+            }
+            finally { mock.DeferUrlSigning = false; mock.DeferredGetState = null; }
+            Check("D-26", "202 poller treats COMMITTED as terminal",
+                "DOWNLOAD_ALREADY_COMMITTED", ErrorCode(committedWait),
+                ErrorCode(committedWait) == "DOWNLOAD_ALREADY_COMMITTED");
+
+            // D-27: a non-retryable Worker terminal error is surfaced, not polled again.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetErrorCode = "RESERVATION_NOT_ACTIVE";
+            int getBeforeReleased = mock.DownloadGetRequests;
+            Exception releasedWait = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-released");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
+                    }
+                    catch (Exception ex) { releasedWait = ex; }
+                }
+            }
+            finally { mock.DeferUrlSigning = false; mock.DeferredGetErrorCode = null; }
+            Check("D-27", "202 poller stops on released reservation",
+                "RESERVATION_NOT_ACTIVE, one GET", ErrorCode(releasedWait),
+                ErrorCode(releasedWait) == "RESERVATION_NOT_ACTIVE" && mock.DownloadGetRequests - getBeforeReleased == 1);
+
+            // D-28: DOWNLOADING is not enough if the Worker omitted the signed URL.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetReturnsMissingUrl = true;
+            Exception missingPolledUrl = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-missing-url");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
+                    }
+                    catch (Exception ex) { missingPolledUrl = ex; }
+                }
+            }
+            finally { mock.DeferUrlSigning = false; mock.DeferredGetReturnsMissingUrl = false; }
+            Check("D-28", "202 poller fails closed when DOWNLOADING has no URL",
+                "DOWNLOAD_URL_MISSING", ErrorCode(missingPolledUrl),
+                ErrorCode(missingPolledUrl) == "DOWNLOAD_URL_MISSING");
+
+            // D-29: DOWNLOADING must include a valid URL expiry.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetReturnsMissingUrlExpiry = true;
+            Exception missingPolledExpiry = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization first = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-missing-expiry");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, first,
+                            TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
+                    }
+                    catch (Exception ex) { missingPolledExpiry = ex; }
+                }
+            }
+            finally { mock.DeferUrlSigning = false; mock.DeferredGetReturnsMissingUrlExpiry = false; }
+            Check("D-29", "202 poller fails closed when signed URL expiry is absent",
+                "DOWNLOAD_URL_EXPIRY_MISSING", ErrorCode(missingPolledExpiry),
+                ErrorCode(missingPolledExpiry) == "DOWNLOAD_URL_EXPIRY_MISSING");
+
                         // D-21 unknown API states fail closed even when a URL is present.
             DownloadAuthorization unknownState = Auth(mock);
             unknownState.State = "UNKNOWN";

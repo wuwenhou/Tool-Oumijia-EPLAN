@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -151,16 +152,190 @@ namespace Oumijia.CatalogClient
         /// </summary>
         public DownloadAuthorization GetDownloadAuthorization(string sessionToken, DownloadAuthorization current)
         {
+            return GetDownloadAuthorization(sessionToken, current, CancellationToken.None);
+        }
+
+        public DownloadAuthorization GetDownloadAuthorization(
+            string sessionToken, DownloadAuthorization current, CancellationToken cancellationToken)
+        {
             if (String.IsNullOrWhiteSpace(sessionToken)) throw new CatalogException("SESSION_REQUIRED", "Session token is required.");
             if (current == null || String.IsNullOrWhiteSpace(current.DownloadId))
                 throw new CatalogException("DOWNLOAD_ID_REQUIRED", "download_id is required.");
+            cancellationToken.ThrowIfCancellationRequested();
             string relative = "/api/v1/downloads/" + Uri.EscapeDataString(current.DownloadId);
             Dictionary<string, object> response = GetJson(relative,
-                new Dictionary<string, string> { ["Authorization"] = "Bearer " + sessionToken });
+                new Dictionary<string, string> { ["Authorization"] = "Bearer " + sessionToken }, cancellationToken);
             DownloadAuthorization renewed = ParseDownloadAuthorization(response, current.IdempotencyKey);
             if (!String.Equals(current.DownloadId, renewed.DownloadId, StringComparison.Ordinal))
                 throw new CatalogException("DOWNLOAD_RENEWAL_SCOPE_MISMATCH", "URL refresh returned a different download_id.");
             return renewed;
+        }
+
+        /// <summary>
+        /// Polls GET for the same server-issued download_id after a 202 RESERVED response.
+        /// It never creates another reservation or changes the Idempotency-Key. The wait is
+        /// bounded by both the caller timeout and the original reservation expiry.
+        /// </summary>
+        public DownloadAuthorization WaitForDownloadAuthorization(
+            string sessionToken, DownloadAuthorization current, CancellationToken cancellationToken)
+        {
+            return WaitForDownloadAuthorization(sessionToken, current,
+                TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(500), 60, cancellationToken);
+        }
+
+        public DownloadAuthorization WaitForDownloadAuthorization(
+            string sessionToken,
+            DownloadAuthorization current,
+            TimeSpan timeout,
+            TimeSpan pollInterval,
+            int maxPollAttempts,
+            CancellationToken cancellationToken)
+        {
+            if (String.IsNullOrWhiteSpace(sessionToken))
+                throw new CatalogException("SESSION_REQUIRED", "Session token is required.");
+            if (current == null || String.IsNullOrWhiteSpace(current.DownloadId))
+                throw new CatalogException("DOWNLOAD_ID_REQUIRED", "download_id is required.");
+            if (timeout < TimeSpan.FromMilliseconds(100) || timeout > TimeSpan.FromMinutes(10))
+                throw new CatalogException("DOWNLOAD_WAIT_TIMEOUT_INVALID", "Wait timeout must be between 100 ms and 10 minutes.");
+            if (pollInterval < TimeSpan.FromMilliseconds(100) || pollInterval > TimeSpan.FromSeconds(5))
+                throw new CatalogException("DOWNLOAD_WAIT_INTERVAL_INVALID", "Poll interval must be between 100 ms and 5 seconds.");
+            if (maxPollAttempts < 1 || maxPollAttempts > 120)
+                throw new CatalogException("DOWNLOAD_WAIT_ATTEMPTS_INVALID", "Poll attempts must be between 1 and 120.");
+
+            EnsureReservationIdentity(current);
+            if (String.Equals(current.State, "DOWNLOADING", StringComparison.Ordinal))
+            {
+                ValidateReadyAuthorization(current);
+                return current;
+            }
+            if (String.Equals(current.State, "COMMITTED", StringComparison.Ordinal))
+                throw new CatalogException("DOWNLOAD_ALREADY_COMMITTED", "This download is already committed.");
+            if (String.Equals(current.State, "RELEASED", StringComparison.Ordinal))
+                throw new CatalogException("RESERVATION_NOT_ACTIVE", "This reservation has been released.");
+            if (String.Equals(current.State, "EXPIRED", StringComparison.Ordinal))
+                throw new CatalogException("RESERVATION_EXPIRED", "This reservation has expired.");
+            if (!String.Equals(current.State, "RESERVED", StringComparison.Ordinal) ||
+                !String.IsNullOrEmpty(current.DownloadUrl))
+                throw new CatalogException("DOWNLOAD_STATE_INVALID", "Only a URL-less RESERVED authorization can be polled.");
+
+            TimeSpan reservationRemaining = current.ReservationExpiresAtUtc - DateTime.UtcNow;
+            if (reservationRemaining <= TimeSpan.Zero)
+                throw new CatalogException("RESERVATION_EXPIRED", "The download reservation has expired.");
+
+            using (var timeoutSource = new CancellationTokenSource(timeout))
+            using (var reservationSource = new CancellationTokenSource(reservationRemaining))
+            using (var linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken, timeoutSource.Token, reservationSource.Token))
+            {
+                var elapsed = Stopwatch.StartNew();
+                int attempts = 0;
+                DownloadAuthorization pending = current;
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (pending.ReservationExpiresAtUtc <= DateTime.UtcNow)
+                        throw new CatalogException("RESERVATION_EXPIRED", "The download reservation has expired.");
+                    if (elapsed.Elapsed >= timeout)
+                        throw new CatalogException("DOWNLOAD_URL_WAIT_TIMEOUT", "Timed out waiting for a signed download URL.");
+                    if (attempts >= maxPollAttempts)
+                        throw new CatalogException("DOWNLOAD_URL_WAIT_MAX_ATTEMPTS", "The signed download URL was not ready within the poll limit.");
+
+                    attempts++;
+                    DownloadAuthorization renewed;
+                    try
+                    {
+                        renewed = GetDownloadAuthorization(sessionToken, pending, linkedSource.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (reservationSource.IsCancellationRequested || pending.ReservationExpiresAtUtc <= DateTime.UtcNow)
+                            throw new CatalogException("RESERVATION_EXPIRED", "The download reservation expired while waiting for its URL.");
+                        if (timeoutSource.IsCancellationRequested || elapsed.Elapsed >= timeout)
+                            throw new CatalogException("DOWNLOAD_URL_WAIT_TIMEOUT", "Timed out waiting for a signed download URL.");
+                        throw;
+                    }
+
+                    EnsureSameReservationScope(pending, renewed);
+                    if (String.Equals(renewed.State, "DOWNLOADING", StringComparison.Ordinal))
+                    {
+                        ValidateReadyAuthorization(renewed);
+                        return renewed;
+                    }
+                    if (String.Equals(renewed.State, "COMMITTED", StringComparison.Ordinal))
+                        throw new CatalogException("DOWNLOAD_ALREADY_COMMITTED", "This download was committed before a URL became available.");
+                    if (String.Equals(renewed.State, "RELEASED", StringComparison.Ordinal))
+                        throw new CatalogException("RESERVATION_NOT_ACTIVE", "This reservation was released before a URL became available.");
+                    if (String.Equals(renewed.State, "EXPIRED", StringComparison.Ordinal))
+                        throw new CatalogException("RESERVATION_EXPIRED", "This reservation expired before a URL became available.");
+                    if (!String.Equals(renewed.State, "RESERVED", StringComparison.Ordinal) ||
+                        !String.IsNullOrEmpty(renewed.DownloadUrl))
+                        throw new CatalogException("DOWNLOAD_STATE_INVALID", "Worker returned an invalid state while waiting for the URL.");
+
+                    pending = renewed;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    TimeSpan remainingTimeout = timeout - elapsed.Elapsed;
+                    TimeSpan remainingReservation = pending.ReservationExpiresAtUtc - DateTime.UtcNow;
+                    if (remainingReservation <= TimeSpan.Zero)
+                        throw new CatalogException("RESERVATION_EXPIRED", "The download reservation expired while waiting for its URL.");
+                    TimeSpan delay = pollInterval;
+                    if (remainingTimeout < delay) delay = remainingTimeout;
+                    if (remainingReservation < delay) delay = remainingReservation;
+                    if (linkedSource.Token.WaitHandle.WaitOne(delay))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (reservationSource.IsCancellationRequested || pending.ReservationExpiresAtUtc <= DateTime.UtcNow)
+                            throw new CatalogException("RESERVATION_EXPIRED", "The download reservation expired while waiting for its URL.");
+                        if (timeoutSource.IsCancellationRequested || elapsed.Elapsed >= timeout)
+                            throw new CatalogException("DOWNLOAD_URL_WAIT_TIMEOUT", "Timed out waiting for a signed download URL.");
+                    }
+                }
+            }
+        }
+
+        private static void EnsureReservationIdentity(DownloadAuthorization authorization)
+        {
+            if (authorization.ReservationExpiresAtUtc == DateTime.MinValue)
+                throw new CatalogException("RESERVATION_EXPIRY_MISSING", "Reservation expiry is missing.");
+            if (String.IsNullOrWhiteSpace(authorization.IdempotencyKey))
+                throw new CatalogException("IDEMPOTENCY_KEY_MISSING", "The original idempotency key is missing.");
+            if (String.IsNullOrWhiteSpace(authorization.ExpectedSha256) || authorization.ExpectedSha256.Length != 64 ||
+                !authorization.ExpectedSha256.All(Uri.IsHexDigit) ||
+                !String.Equals(authorization.ExpectedSha256, authorization.ExpectedSha256.ToLowerInvariant(), StringComparison.Ordinal))
+                throw new CatalogException("DOWNLOAD_SHA256_INVALID", "The expected SHA-256 is invalid.");
+            if (authorization.ExpectedSizeBytes <= 0)
+                throw new CatalogException("DOWNLOAD_SIZE_INVALID", "The expected download size is invalid.");
+            if (String.IsNullOrWhiteSpace(authorization.DownloadId))
+                throw new CatalogException("DOWNLOAD_ID_REQUIRED", "download_id is required.");
+        }
+
+        private static void EnsureSameReservationScope(DownloadAuthorization previous, DownloadAuthorization renewed)
+        {
+            if (!String.Equals(previous.DownloadId, renewed.DownloadId, StringComparison.Ordinal) ||
+                !String.Equals(previous.IdempotencyKey, renewed.IdempotencyKey, StringComparison.Ordinal) ||
+                !String.Equals(previous.ExpectedSha256, renewed.ExpectedSha256, StringComparison.Ordinal) ||
+                previous.ExpectedSizeBytes != renewed.ExpectedSizeBytes ||
+                previous.ReservationExpiresAtUtc != renewed.ReservationExpiresAtUtc)
+                throw new CatalogException("DOWNLOAD_RENEWAL_SCOPE_MISMATCH", "URL polling changed the original reservation scope.");
+        }
+
+        private void ValidateReadyAuthorization(DownloadAuthorization authorization)
+        {
+            EnsureReservationIdentity(authorization);
+            if (!String.Equals(authorization.State, "DOWNLOADING", StringComparison.Ordinal))
+                throw new CatalogException("DOWNLOAD_NOT_READY", "The download is not in DOWNLOADING state.");
+            if (String.IsNullOrWhiteSpace(authorization.DownloadUrl))
+                throw new CatalogException("DOWNLOAD_URL_MISSING", "The signed download URL is missing.");
+            if (authorization.DownloadUrlExpiresAtUtc == DateTime.MinValue)
+                throw new CatalogException("DOWNLOAD_URL_EXPIRY_MISSING", "Signed URL expiry is missing.");
+            DateTime now = DateTime.UtcNow;
+            if (authorization.ReservationExpiresAtUtc <= now)
+                throw new CatalogException("RESERVATION_EXPIRED", "The download reservation has expired.");
+            if (authorization.DownloadUrlExpiresAtUtc <= now)
+                throw new CatalogException("DOWNLOAD_URL_EXPIRED", "The signed download URL is already expired.");
+            if (authorization.DownloadUrlExpiresAtUtc >= authorization.ReservationExpiresAtUtc)
+                throw new CatalogException("DOWNLOAD_URL_TTL_INVALID", "Signed URL lifetime must be shorter than reservation lifetime.");
+            CatalogUrlPolicy.Validate(authorization.DownloadUrl, _options.AllowedHosts, _options.AllowLoopbackHttp);
         }
 
         /// <summary>Completion assertion after local size/SHA verification. Server-side quota commit is authoritative.</summary>
@@ -209,12 +384,14 @@ namespace Oumijia.CatalogClient
             return SendJson(HttpMethod.Post, relative, body, headers);
         }
 
-        private Dictionary<string, object> GetJson(string relative, IDictionary<string, string> headers)
+        private Dictionary<string, object> GetJson(string relative, IDictionary<string, string> headers,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
-            return SendJson(HttpMethod.Get, relative, null, headers);
+            return SendJson(HttpMethod.Get, relative, null, headers, cancellationToken);
         }
 
-        private Dictionary<string, object> SendJson(HttpMethod method, string relative, object body, IDictionary<string, string> headers)
+        private Dictionary<string, object> SendJson(HttpMethod method, string relative, object body,
+            IDictionary<string, string> headers, CancellationToken cancellationToken = default(CancellationToken))
         {
             Uri baseUri;
             if (!Uri.TryCreate(_options.BaseUrl, UriKind.Absolute, out baseUri))
@@ -236,7 +413,7 @@ namespace Oumijia.CatalogClient
                         throw new CatalogException("INVALID_CLIENT_VERSION", "Catalog client version is not canonical MAJOR.MINOR.PATCH.BUILD.");
                     request.Headers.TryAddWithoutValidation("X-OUMIJIA-Catalog-Client-Version", _options.CatalogClientVersion);
                 }
-                using (HttpResponseMessage response = _http.SendAsync(request).GetAwaiter().GetResult())
+                using (HttpResponseMessage response = _http.SendAsync(request, cancellationToken).GetAwaiter().GetResult())
                 {
                     string text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     var envelope = serializer.DeserializeObject(text) as Dictionary<string, object>;
@@ -274,7 +451,11 @@ namespace Oumijia.CatalogClient
                 }
             }
             }
-            catch (TaskCanceledException) { throw new CatalogException("WORKER_TIMEOUT", "Worker request timed out."); }
+            catch (OperationCanceledException)
+            {
+                if (cancellationToken.IsCancellationRequested) throw;
+                throw new CatalogException("WORKER_TIMEOUT", "Worker request timed out.");
+            }
             catch (HttpRequestException) { throw new CatalogException("WORKER_UNAVAILABLE", "Worker is unavailable."); }
         }
 
