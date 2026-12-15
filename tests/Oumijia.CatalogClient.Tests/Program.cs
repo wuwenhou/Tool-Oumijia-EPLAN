@@ -1250,7 +1250,67 @@ namespace Oumijia.CatalogClient.Tests
                 "DOWNLOAD_URL_EXPIRY_MISSING", ErrorCode(missingPolledExpiry),
                 ErrorCode(missingPolledExpiry) == "DOWNLOAD_URL_EXPIRY_MISSING");
 
-                        // D-21 unknown API states fail closed even when a URL is present.
+                        // D-42: poll attempts are capped independently of timeout.
+            mock.DeferUrlSigning = true;
+            mock.DeferredGetResponsesRemaining = 1000;
+            int createBeforeMaxAttempts = mock.DownloadCreateRequests;
+            int getBeforeMaxAttempts = mock.DownloadGetRequests;
+            Exception maxAttemptsWait = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-max-attempts");
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
+                            TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(100), 2, CancellationToken.None);
+                    }
+                    catch (Exception ex) { maxAttemptsWait = ex; }
+                }
+            }
+            finally
+            {
+                mock.DeferUrlSigning = false;
+                mock.DeferredGetResponsesRemaining = 0;
+            }
+            Check("D-42", "202 poller enforces maximum GET attempts",
+                "DOWNLOAD_URL_WAIT_MAX_ATTEMPTS, 2 GETs, 1 POST",
+                ErrorCode(maxAttemptsWait) + ", GET delta=" + (mock.DownloadGetRequests - getBeforeMaxAttempts) +
+                    ", POST delta=" + (mock.DownloadCreateRequests - createBeforeMaxAttempts),
+                ErrorCode(maxAttemptsWait) == "DOWNLOAD_URL_WAIT_MAX_ATTEMPTS" &&
+                mock.DownloadGetRequests - getBeforeMaxAttempts == 2 &&
+                mock.DownloadCreateRequests - createBeforeMaxAttempts == 1);
+
+            // D-43: a Worker 410 expiry response is terminal; do not create a replacement reservation.
+            mock.DeferUrlSigning = true;
+            int createBeforeWorkerExpiry = mock.DownloadCreateRequests;
+            int getBeforeWorkerExpiry = mock.DownloadGetRequests;
+            Exception workerExpiryWait = null;
+            try
+            {
+                using (var worker = new WorkerClient(new WorkerClientOptions { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" } }))
+                {
+                    DownloadAuthorization pollStart = worker.AuthorizeDownload(mock.SessionToken, mock.VersionId, "idem-poller-worker-expired");
+                    mock.DownloadReservationExpiresAtUtc = DateTime.UtcNow.AddMilliseconds(-1);
+                    try
+                    {
+                        worker.WaitForDownloadAuthorization(mock.SessionToken, pollStart,
+                            TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(100), 5, CancellationToken.None);
+                    }
+                    catch (Exception ex) { workerExpiryWait = ex; }
+                }
+            }
+            finally { mock.DeferUrlSigning = false; }
+            Check("D-43", "202 poller stops on Worker 410 RESERVATION_EXPIRED",
+                "RESERVATION_EXPIRED, 1 GET, 1 POST",
+                ErrorCode(workerExpiryWait) + ", GET delta=" + (mock.DownloadGetRequests - getBeforeWorkerExpiry) +
+                    ", POST delta=" + (mock.DownloadCreateRequests - createBeforeWorkerExpiry),
+                ErrorCode(workerExpiryWait) == "RESERVATION_EXPIRED" &&
+                mock.DownloadGetRequests - getBeforeWorkerExpiry == 1 &&
+                mock.DownloadCreateRequests - createBeforeWorkerExpiry == 1);
+
+            // D-21 unknown API states fail closed even when a URL is present.
             DownloadAuthorization unknownState = Auth(mock);
             unknownState.State = "UNKNOWN";
             int beforeUnknownStateR2 = mock.R2Requests;
