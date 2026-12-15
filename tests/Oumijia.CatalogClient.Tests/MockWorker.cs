@@ -237,7 +237,10 @@ namespace Oumijia.CatalogClient.Tests
                         ["download_id"] = DownloadId,
                         ["state"] = "RESERVED",
                         ["expires_at"] = DownloadReservationExpiresAtUtc.ToString("o"),
-                        ["url"] = null
+                        ["url"] = null,
+                        ["expected_sha256"] = EdzSha,
+                        ["expected_size_bytes"] = EdzBytes.Length,
+                        ["content_disposition_filename"] = "example.edz"
                     });
                     return;
                 }
