@@ -31,6 +31,7 @@ namespace Oumijia.CatalogClient.Tests
         public List<string> Requests = new List<string>();
         public List<string> Bodies = new List<string>();
         public List<string> AuthHeaders = new List<string>();
+        public List<string> ClientVersionHeaders = new List<string>();
         public int R2Requests;
         public string LastDownloadUrl;
         public string LastIdempotencyKey;
@@ -94,6 +95,7 @@ namespace Oumijia.CatalogClient.Tests
             if (path == "/api/v1/session/activate" && context.Request.HttpMethod == "POST")
             {
                 string body = ReadBody(context);
+                ClientVersionHeaders.Add(context.Request.Headers["X-OUMIJIA-Catalog-Client-Version"] ?? "");
                 LastActivationBody = body;
                 Bodies.Add(body);
                 var parsed = (Dictionary<string, object>)_json.DeserializeObject(body);
@@ -114,6 +116,7 @@ namespace Oumijia.CatalogClient.Tests
             {
                 string body = ReadBody(context);
                 LastAuthorizationBody = body;
+                ClientVersionHeaders.Add(context.Request.Headers["X-OUMIJIA-Catalog-Client-Version"] ?? "");
                 Bodies.Add(body);
                 AuthHeaders.Add(context.Request.Headers["Authorization"] ?? "");
                 if (!String.Equals(context.Request.Headers["Authorization"], "Bearer " + SessionToken, StringComparison.Ordinal))

@@ -1182,6 +1182,21 @@ namespace Oumijia.CatalogClient.Tests
                     ErrorCode(cacheError), ErrorCode(cacheError) == "CACHE_PENDING");
                 mock.CreateErrorCode = null;
             }
+
+            using (var worker = new WorkerClient(new WorkerClientOptions
+            { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" }, CatalogClientVersion = "1.0.0.0" }))
+                worker.Activate(mock.LicenseKey, "device-version", "1.0.0.0");
+            Check("D-32", "catalog client version header sent", "1.0.0.0",
+                String.Join(",", mock.ClientVersionHeaders), mock.ClientVersionHeaders.Contains("1.0.0.0"));
+
+            using (var worker = new WorkerClient(new WorkerClientOptions
+            { BaseUrl = mock.BaseUrl, AllowedHosts = new[] { "127.0.0.1" }, CatalogClientVersion = "1.2.3" }))
+            {
+                Exception invalidVersion = null;
+                try { worker.Activate(mock.LicenseKey, "d", "1.0.0.0"); } catch (Exception ex) { invalidVersion = ex; }
+                Check("D-33", "non-canonical catalog client version rejected", "INVALID_CLIENT_VERSION",
+                    ErrorCode(invalidVersion), ErrorCode(invalidVersion) == "INVALID_CLIENT_VERSION");
+            }
         }
 
         // ================================================================= helpers

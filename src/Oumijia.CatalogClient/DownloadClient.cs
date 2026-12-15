@@ -86,6 +86,8 @@ namespace Oumijia.CatalogClient
         public IReadOnlyCollection<string> AllowedHosts { get; set; }
         public bool AllowLoopbackHttp { get; set; } = true;
         public int TimeoutMs { get; set; } = 15000;
+        /// <summary>X-OUMIJIA-Catalog-Client-Version value; UNASSIGNED for Tool 0.7.3.</summary>
+        public string CatalogClientVersion { get; set; }
     }
 
     /// <summary>
@@ -227,6 +229,13 @@ namespace Oumijia.CatalogClient
                     request.Content = new StringContent(serializer.Serialize(body), Encoding.UTF8, "application/json");
                 if (headers != null)
                     foreach (var kv in headers) request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                if (!String.IsNullOrEmpty(_options.CatalogClientVersion))
+                {
+                    Oumijia.EdzReader.Catalog.CatalogClientVersion parsed;
+                    if (!Oumijia.EdzReader.Catalog.CatalogClientVersion.TryParse(_options.CatalogClientVersion, out parsed))
+                        throw new CatalogException("INVALID_CLIENT_VERSION", "Catalog client version is not canonical MAJOR.MINOR.PATCH.BUILD.");
+                    request.Headers.TryAddWithoutValidation("X-OUMIJIA-Catalog-Client-Version", _options.CatalogClientVersion);
+                }
                 using (HttpResponseMessage response = _http.SendAsync(request).GetAwaiter().GetResult())
                 {
                     string text = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
