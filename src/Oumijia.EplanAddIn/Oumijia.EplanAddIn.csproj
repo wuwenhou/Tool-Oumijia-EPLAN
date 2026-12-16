@@ -69,6 +69,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Oumijia.EplanUi\Oumijia.EplanUi.csproj" />
+    <!-- M3 runtime adapter: explicit so the Add-in output carries a direct dependency. -->
+    <ProjectReference Include="..\Oumijia.CatalogRuntime\Oumijia.CatalogRuntime.csproj" />
   </ItemGroup>
 
   <ItemGroup>

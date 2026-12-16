@@ -28,4 +28,6 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
+  <!-- Selective M3 port: catalog-client-version metadata is separate from product version. -->
+  <Import Project="..\..\CatalogClientVersion.props" />
 </Project>

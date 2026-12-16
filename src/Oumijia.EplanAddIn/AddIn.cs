@@ -21,6 +21,7 @@ namespace Oumijia.EplanAddIn
         private const string RibbonTabName = "Tool Oumijia";
         private const string CommandGroupName = "Quản lý EDZ";
         private const string OldCommandGroupName = "Nhập EDZ";
+        private const string CatalogGroupName = "Catalog (M3)";
 #if !EPLAN2022
         private const string NativeCloudTabName = "Eplan Cloud";
         private const string CloudGroupName = "Eplan Cloud";
@@ -67,6 +68,10 @@ namespace Oumijia.EplanAddIn
         {
             var version = typeof(AddIn).Assembly.GetName().Version;
             AddinLog.Write("OnInit (version " + (version != null ? version.ToString() : "?") + ")");
+            // M3 runtime composition root. Config defaults to Disabled: no customer route,
+            // no Worker endpoint, no License Key and no fake client version.
+            CatalogAddInServices.Initialize();
+            AddinLog.Write("OnInit catalog: " + CatalogAddInServices.Describe());
             return true;
         }
 
@@ -91,6 +96,7 @@ namespace Oumijia.EplanAddIn
                 AddinLog.Write("OnInitGui: ribbon probe: " + LegacyMenuActionName +
                     "=" + (hasLegacyMenu ? "found" : "notfound"));
                 EnsureEdzGroup(tab, hasLegacyMenu);
+                EnsureCatalogGroup(tab);
                 if (!EnsureNativeCloudRibbon(ribbon, tab))
                     StartCloudRibbonTimer();
 
@@ -112,6 +118,7 @@ namespace Oumijia.EplanAddIn
 #else
             StopRibbonTimer2022();
 #endif
+            CatalogAddInServices.Shutdown();
             AddinLog.Write("OnExit");
             return true;
         }
@@ -126,6 +133,14 @@ namespace Oumijia.EplanAddIn
                 bool isSharedAssembly =
                     simpleName.Equals("Oumijia.EplanUi", StringComparison.OrdinalIgnoreCase) ||
                     simpleName.Equals("Oumijia.EdzReader", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("Oumijia.CatalogClient", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("Oumijia.CatalogRuntime", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("Oumijia.OfflineLease", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("Microsoft.Data.Sqlite", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("SQLitePCLRaw.batteries_v2", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("SQLitePCLRaw.core", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("SQLitePCLRaw.provider.dynamic_cdecl", StringComparison.OrdinalIgnoreCase) ||
+                    simpleName.Equals("BouncyCastle.Cryptography", StringComparison.OrdinalIgnoreCase) ||
                     simpleName.Equals("SharpCompress", StringComparison.OrdinalIgnoreCase) ||
                     simpleName.Equals("System.Buffers", StringComparison.OrdinalIgnoreCase) ||
                     simpleName.Equals("System.Memory", StringComparison.OrdinalIgnoreCase) ||
@@ -178,6 +193,33 @@ namespace Oumijia.EplanAddIn
             catch (Exception ex)
             {
                 AddinLog.WriteError("EnsureCommand(" + actionName + ")", ex);
+            }
+        }
+
+        /// <summary>
+        /// Separate group so the EDZ group keeps its exact three-command shape. The catalog
+        /// action is registered in EPLAN on startup and opens the wired runtime browser.
+        /// </summary>
+        private static void EnsureCatalogGroup(RibbonTab tab)
+        {
+            try
+            {
+                RibbonCommandGroup group = tab.GetCommandGroup(CatalogGroupName);
+                if (group == null)
+                {
+#if EPLAN2022
+                    group = tab.AddCommandGroup(CatalogGroupName, -1);
+#else
+                    group = tab.AddCommandGroup(CatalogGroupName);
+#endif
+                }
+                if (group == null) throw new InvalidOperationException("Cannot create catalog command group.");
+                EnsureCommand(group, "Catalog (M3)", "OumijiaCatalog",
+                    "Tim kiem va tai EDZ da xac minh", "Mo catalogue M3 (mac dinh disabled)");
+            }
+            catch (Exception ex)
+            {
+                AddinLog.WriteError("EnsureCatalogGroup", ex);
             }
         }
 
@@ -313,6 +355,7 @@ namespace Oumijia.EplanAddIn
                     if (tab == null) throw new InvalidOperationException("Cannot create Tool Oumijia tab.");
 
                     EnsureEdzGroup2022(tab);
+                    EnsureCatalogGroup(tab);
                     EnsureCloudGroup2022(tab);
                     RibbonCommandGroup edz = tab.GetCommandGroup(CommandGroupName);
                     RibbonCommandGroup cloud = tab.GetCommandGroup(CloudGroupName2022);

@@ -60,6 +60,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Oumijia.EdzReader\Oumijia.EdzReader.csproj" />
+    <!-- M3 runtime adapter: composition root + facade. Customer routes stay disabled by config. -->
+    <ProjectReference Include="..\Oumijia.CatalogRuntime\Oumijia.CatalogRuntime.csproj" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 

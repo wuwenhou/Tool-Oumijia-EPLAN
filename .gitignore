@@ -16,6 +16,9 @@ TestResults/
 Thumbs.db
 Desktop.ini
 
+# Candidate installer artifacts (build output, not source)
+msi-output/
+
 # NuGet
 *.nupkg
 

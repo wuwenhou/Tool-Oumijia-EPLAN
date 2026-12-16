@@ -6,6 +6,11 @@
 *.ps1 text eol=crlf
 *.sh text eol=lf
 
+# Golden fixtures carry pinned SHA-256 values; never rewrite their line endings.
+tests/fixtures/*.json binary
+tests/Oumijia.CatalogClient.Tests/Fixtures/*.json binary
+tests/Oumijia.OfflineLease.Tests/Fixtures/*.json binary
+
 *.png binary
 *.ico binary
 *.zip binary

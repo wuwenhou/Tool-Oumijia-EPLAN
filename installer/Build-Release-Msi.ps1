@@ -4,18 +4,24 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = '0.8.7' # MSI revision only; Tool product stays 0.8.0
+$version = '0.8.8' # MSI revision only; Tool product stays 0.8.0
 $transactionId = [Guid]::NewGuid().ToString('D')
-$sourceLabel = 'feature/edz-ui-v0.8.0 (Tool 0.8.0, assembly 0.8.0.6, MSI 0.8.7 candidate)'
+$sourceLabel = 'agent/m3-windows-runtime-adapter-harness @ fa72a06 donor d3875ef (Tool 0.8.0, assembly 0.8.0.6, M3 runtime candidate)'
 $buildDir = Join-Path $root 'src\Oumijia.EplanAddIn\bin\Release\net48'
 $requiredDlls = @(
     'Oumijia.EplAddin.EDZ.dll', 'Oumijia.EplanUi.dll',
-    'Oumijia.EdzReader.dll', 'SharpCompress.dll'
+    'Oumijia.EdzReader.dll', 'SharpCompress.dll',
+    'Oumijia.CatalogClient.dll', 'Oumijia.CatalogRuntime.dll', 'Oumijia.OfflineLease.dll',
+    'Microsoft.Data.Sqlite.dll', 'SQLitePCLRaw.batteries_v2.dll', 'SQLitePCLRaw.core.dll',
+    'SQLitePCLRaw.provider.dynamic_cdecl.dll', 'BouncyCastle.Cryptography.dll'
 )
 foreach ($name in $requiredDlls) {
     if (-not (Test-Path -LiteralPath (Join-Path $buildDir $name) -PathType Leaf)) {
         throw "Missing $name. Build first: dotnet build src/Oumijia.EplanAddIn/Oumijia.EplanAddIn.csproj -c Release -p:EplanApiDir=`"C:\Program Files\EPLAN\Platform\2022.0.3\Bin`" -p:EplanApi2022=true"
     }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $buildDir 'runtimes\win-x64\native\e_sqlite3.dll') -PathType Leaf)) {
+    throw 'Missing native SQLite x64 runtime (runtimes\win-x64\native\e_sqlite3.dll).'
 }
 
 $work = if ($env:RUNNER_TEMP) { Join-Path $env:RUNNER_TEMP 'oumijia-msi' } else { Join-Path $env:TEMP 'oumijia-msi' }
@@ -48,6 +54,20 @@ foreach ($file in (Get-ChildItem -LiteralPath $buildDir -Filter '*.dll' -File | 
             Source   = $sourceLabel
             BuiltFor = 'Electric P8 2022.0.3 / net48 / x64'
         })
+}
+# SQLitePCLRaw loads the native e_sqlite3.dll from runtimes\win-x64\native at runtime.
+$runtimeSource = Join-Path $buildDir 'runtimes'
+if (Test-Path -LiteralPath $runtimeSource -PathType Container) {
+    Copy-Item -LiteralPath $runtimeSource -Destination (Join-Path $payload 'runtimes') -Recurse -Force
+    foreach ($native in (Get-ChildItem -LiteralPath $runtimeSource -Recurse -File -Filter '*.dll' | Sort-Object FullName)) {
+        $nativeHash = (Get-FileHash -LiteralPath $native.FullName -Algorithm SHA256).Hash
+        $manifestRows.Add([pscustomobject]@{
+                Name     = 'runtimes\' + $native.FullName.Substring($runtimeSource.Length).TrimStart('\').Replace('\', '/')
+                SHA256   = $nativeHash
+                Source   = $sourceLabel
+                BuiltFor = 'Electric P8 2022.0.3 / net48 / x64 native SQLite'
+            })
+    }
 }
 $manifestRows | Export-Csv -LiteralPath (Join-Path $payload 'manifest.sha256.csv') -NoTypeInformation -Encoding UTF8
 
@@ -153,7 +173,7 @@ $wxs = Join-Path $work 'Package.wxs'
 # --- Build ---
 $outDir = Join-Path $root 'msi-output'
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-$msi = Join-Path $outDir 'Tool-Oumijia-Setup.msi'
+$msi = Join-Path $outDir 'Tool-Oumijia-2022.0.3-M3-Runtime-Candidate.msi'
 wix build $wxs -arch x64 -ext WixToolset.UI.wixext -culture en-US -out $msi
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw 'WiX build failed.' }
 
