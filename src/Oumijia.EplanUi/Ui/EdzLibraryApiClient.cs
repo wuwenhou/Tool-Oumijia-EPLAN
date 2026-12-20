@@ -20,6 +20,7 @@ namespace Oumijia.EplanUi
     [DataContract]
     public sealed class EdzLibraryItem
     {
+        [DataMember(Name="artifact_id")] public string ArtifactId { get; set; }
         [DataMember(Name="sha256")] public string Sha256 { get; set; }
         [DataMember(Name="file_name")] public string FileName { get; set; }
         [DataMember(Name="size_bytes")] public long SizeBytes { get; set; }
@@ -44,7 +45,8 @@ namespace Oumijia.EplanUi
     [DataContract]
     internal sealed class EdzLibraryDownloadRequest
     {
-        [DataMember(Name="sha256")] public string Sha256 { get; set; }
+        [DataMember(Name="artifact_id", EmitDefaultValue=false)] public string ArtifactId { get; set; }
+        [DataMember(Name="sha256", EmitDefaultValue=false)] public string Sha256 { get; set; }
     }
 
     public sealed class EdzLibraryConnectionSettings
@@ -166,13 +168,19 @@ namespace Oumijia.EplanUi
             return GetJsonAsync<EdzLibrarySearchResponse>(path);
         }
 
-        public Task<EdzLibraryJob> CreateDownloadAsync(string sha256)
+        public Task<EdzLibraryJob> CreateDownloadAsync(EdzLibraryItem item)
         {
-            if (String.IsNullOrWhiteSpace(sha256) || sha256.Length != 64)
-                throw new ArgumentException("SHA-256 không hợp lệ.", "sha256");
+            if (item == null) throw new ArgumentNullException("item");
+            if (String.IsNullOrWhiteSpace(item.ArtifactId) &&
+                (String.IsNullOrWhiteSpace(item.Sha256) || item.Sha256.Length != 64))
+                throw new ArgumentException("Bản ghi EDZ không có mã định danh tải hợp lệ.", "item");
             var request = CreateRequest("/api/v1/downloads", "POST");
             request.ContentType = "application/json; charset=utf-8";
-            byte[] body = SerializeJson(new EdzLibraryDownloadRequest { Sha256 = sha256 });
+            byte[] body = SerializeJson(new EdzLibraryDownloadRequest
+            {
+                ArtifactId = item.ArtifactId,
+                Sha256 = item.Sha256
+            });
             request.ContentLength = body.Length;
             return SendPostAsync<EdzLibraryJob>(request, body);
         }
@@ -181,13 +189,14 @@ namespace Oumijia.EplanUi
             EdzLibraryItem item, string destinationFolder, Action<long,long> progress)
         {
             if (item == null) throw new ArgumentNullException("item");
-            if (String.IsNullOrWhiteSpace(item.Sha256) || item.Sha256.Length != 64)
-                throw new InvalidOperationException("Bản ghi EDZ không có SHA-256 hợp lệ.");
+            if (String.IsNullOrWhiteSpace(item.ArtifactId) &&
+                (String.IsNullOrWhiteSpace(item.Sha256) || item.Sha256.Length != 64))
+                throw new InvalidOperationException("Bản ghi EDZ không có mã định danh tải hợp lệ.");
             if (item.SizeBytes <= 0)
                 throw new InvalidOperationException("Dung lượng EDZ không hợp lệ.");
             Directory.CreateDirectory(destinationFolder);
 
-            EdzLibraryJob job = await CreateDownloadAsync(item.Sha256).ConfigureAwait(false);
+            EdzLibraryJob job = await CreateDownloadAsync(item).ConfigureAwait(false);
             DateTime deadline = DateTime.UtcNow.AddHours(2);
             while (!String.Equals(job.Status, "ready", StringComparison.OrdinalIgnoreCase))
             {
@@ -200,25 +209,36 @@ namespace Oumijia.EplanUi
                 await Task.Delay(1000).ConfigureAwait(false);
                 job = await GetJobAsync(job.JobId).ConfigureAwait(false);
             }
+            // The server computes SHA-256 while downloading from Telegram; the
+            // catalogue SHA is optional until the first verified download.
+            if (String.IsNullOrWhiteSpace(job.Sha256) || job.Sha256.Length != 64)
+                throw new InvalidDataException("Server không trả về SHA-256 đã xác minh cho EDZ.");
+            if (job.SizeBytes != item.SizeBytes)
+                throw new InvalidDataException("Dung lượng server không khớp bản ghi kho.");
+            if (!String.IsNullOrWhiteSpace(item.Sha256) &&
+                !String.Equals(item.Sha256, job.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("SHA-256 của kho không khớp SHA-256 server xác minh.");
 
+            string expectedSha = job.Sha256.ToLowerInvariant();
+            long expectedSize = job.SizeBytes;
             string safeName = SafeFileName(item.FileName);
-            string stem = item.Sha256.Substring(0, 12) + "-" + safeName;
+            string stem = expectedSha.Substring(0, 12) + "-" + safeName;
             string partial = Path.Combine(destinationFolder, stem + ".partial");
             string final = Path.Combine(destinationFolder, stem);
             if (File.Exists(final))
             {
-                if (String.Equals(await HashFileAsync(final).ConfigureAwait(false), item.Sha256, StringComparison.OrdinalIgnoreCase))
+                if (String.Equals(await HashFileAsync(final).ConfigureAwait(false), expectedSha, StringComparison.OrdinalIgnoreCase))
                     return final;
-                final = FindAvailablePath(destinationFolder, item.Sha256.Substring(0, 12) + "-" +
+                final = FindAvailablePath(destinationFolder, expectedSha.Substring(0, 12) + "-" +
                     Path.GetFileNameWithoutExtension(safeName), Path.GetExtension(safeName));
             }
 
             // A previous transfer may have received every byte before the connection
             // failed. Verify that complete partial locally instead of sending Range: bytes=<total>-.
-            if (File.Exists(partial) && new FileInfo(partial).Length == item.SizeBytes)
+            if (File.Exists(partial) && new FileInfo(partial).Length == expectedSize)
             {
                 string partialHash = await HashFileAsync(partial).ConfigureAwait(false);
-                if (String.Equals(partialHash, item.Sha256, StringComparison.OrdinalIgnoreCase))
+                if (String.Equals(partialHash, expectedSha, StringComparison.OrdinalIgnoreCase))
                 {
                     File.Move(partial, final);
                     return final;
@@ -226,15 +246,15 @@ namespace Oumijia.EplanUi
                 TryDelete(partial);
             }
 
-            await TransferContentAsync(job.JobId, partial, item.SizeBytes, progress).ConfigureAwait(false);
+            await TransferContentAsync(job.JobId, partial, expectedSize, progress).ConfigureAwait(false);
             var info = new FileInfo(partial);
-            if (!info.Exists || info.Length != item.SizeBytes)
+            if (!info.Exists || info.Length != expectedSize)
             {
                 TryDelete(partial);
                 throw new InvalidDataException("Kích thước file tải về không khớp bản ghi kho.");
             }
             string digest = await HashFileAsync(partial).ConfigureAwait(false);
-            if (!String.Equals(digest, item.Sha256, StringComparison.OrdinalIgnoreCase))
+            if (!String.Equals(digest, expectedSha, StringComparison.OrdinalIgnoreCase))
             {
                 TryDelete(partial);
                 throw new InvalidDataException("SHA-256 trên Windows không khớp SHA-256 của kho OUMIJIA.");
@@ -242,7 +262,7 @@ namespace Oumijia.EplanUi
             // Never overwrite another local file, even when a prior partial/final is corrupt.
             if (File.Exists(final))
                 final = FindAvailablePath(destinationFolder,
-                    item.Sha256.Substring(0, 12) + "-" + Path.GetFileNameWithoutExtension(safeName),
+                    expectedSha.Substring(0, 12) + "-" + Path.GetFileNameWithoutExtension(safeName),
                     Path.GetExtension(safeName));
             File.Move(partial, final);
             return final;

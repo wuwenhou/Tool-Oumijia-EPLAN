@@ -225,8 +225,9 @@ namespace Oumijia.EplanUi
                 "Dung lượng: " + FormatBytes(item.SizeBytes) + "\r\n" +
                 "Nguồn: " + Value(item.Origin) + "\r\n" +
                 "Xác minh: " + Value(item.Validation) + "\r\n\r\n" +
-                "SHA-256:\r\n" + Value(item.Sha256) + "\r\n\r\n" +
-                "File EDZ được lấy từ kho Telegram và kiểm tra SHA-256 trước khi lưu.";
+                "SHA-256:\r\n" + (String.IsNullOrWhiteSpace(item.Sha256)
+                    ? "Chưa có trong kho — sẽ xác minh khi tải." : item.Sha256) + "\r\n\r\n" +
+                "File EDZ được lấy từ kho Telegram và kiểm tra dung lượng + SHA-256 trước khi lưu.";
         }
 
         private async Task DownloadSelectedAsync(bool importAfterDownload)

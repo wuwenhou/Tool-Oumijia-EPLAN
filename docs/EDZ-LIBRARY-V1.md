@@ -9,11 +9,13 @@
 
 ## Security and architecture
 - API implementation is in the separate repository branch \`wuwenhou/oumijia-edz-python:feature/edz-library-api-v1\`.
+- The edz-lite backend (branch \`feat/sqlite-control-pipeline\`, \`edz_lite/library.py\`) serves the same API from the SQLite control DB: it searches the posted \`Uploads\` catalogue and downloads the exact destination message through its Telegram reader session.
 - Windows API URL and token are user-configured. Token is encrypted with Windows DPAPI (CurrentUser).
-- Default URL is \`https://oumijia.auxois-alkaid.ts.net/edz-library\`; the server normalizes the \`/edz-library\` mount prefix.
-- The API binds only to loopback. Configure Tailscale Serve separately after staging validation. Never expose a public listener.
+- Default URL is \`https://oumijia.auxois-alkaid.ts.net/edz-library\`; the server normalizes the \`/edz-library\` mount prefix. A loopback URL (\`http://127.0.0.1:19475\`) is also accepted, for example through an SSH tunnel to the server.
+- Artifact identity is \`artifact_id\` (\`u<Uploads.STT>\` on edz-lite). Telegram stores no content hash, so \`sha256\` may be empty in search results; the server computes it on the first verified download and the Windows client verifies the server-reported size + SHA-256 before saving. When the catalogue already knows the hash, the client requires both to match.
+- The API binds only to loopback. Configure Tailscale Serve or an SSH tunnel separately after staging validation. Never expose a public listener.
 - Server reuses the current EDZ Service Telethon client and destination entity; no second Telegram session is created.
-- Catalog only exposes artifact rows in state \`posted\`, with non-null target_message and no unverified/unproven validation.
+- Catalog only exposes artifact rows in state \`posted\`, with non-null target_message and no unverified/unproven validation (edz-lite: every \`Uploads\` EDZ row).
 - Download resolves the exact Telegram target_message, checks Telegram document size and SHA-256 before content is available.
 - Windows verifies expected size and SHA-256 again. Partial files are retained to resume HTTP Range transfers.
 - Import sends the verified local file into the existing ImportEdzForm, preserving current confirmation and Parts Database behaviour. It does not place devices in an open drawing.
