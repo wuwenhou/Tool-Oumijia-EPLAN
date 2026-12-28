@@ -5,7 +5,121 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.3] — 2026-11-15
+## [0.8.0.8] - 2026-12-28 — "Redesign dark-only + Kho EDZ (Thư viện EDZ) + sửa 3 lỗi C3"
+
+Bản pre-release, chưa phải bản ổn định. QA retest đợt 2 chưa chạy; chưa mở lại EPLAN GUI thật sau redesign; nhập thật vào Parts Database vẫn chờ Owner chỉ định DB thử nghiệm.
+
+### Added
+- **Kho EDZ → `Thư viện EDZ`** (Add-in, action `OumijiaEdzLibrary`, ordinal 34): tra cứu part qua Worker v0.3.1 (`GET /api/v1/edz/lookup?name=`), kết quả + chi tiết bên phải (`Danh sách Part`); cột trái là danh sách part chờ tải có checkbox.
+- **`Cấu hình`** (hộp thoại 680×340): nhập `Worker URL` + `License key` (`OUM-XXXX-XXXX-XXXX-XXXX`), nút `Kiểm tra` / `Lưu`. Tool chỉ lưu `Worker URL` + session token (DPAPI `CurrentUser`), **không lưu License key**; session có hiệu lực 30 ngày.
+- **`Yêu cầu tải`**: gọi lại lookup (ghi demand nếu part `pending`) rồi thêm part vào cột trái. **`Tải & nhập EDZ`** chỉ tải các part đã tick qua signed URL R2 ngắn hạn (30–300 giây, mặc định 300), xác minh kích thước + SHA-256 rồi mở `ImportEdzForm`.
+- **`Nhật ký`** mở cửa sổ log đầy đủ; footer chỉ giữ 1 dòng log mới nhất + nút chính (`EdzFooterBar`).
+- **`Cách xuất`**: hộp thoại riêng (`FitToContent`; ~840×310 cho cây / ~840×400 cho theo loại bản ghi) gom phạm vi, loại bản ghi, đóng gói, thư mục đích; nút `Xong`.
+- Dark title bar native qua DWM; màu/font tập trung tại `EdzDialogStyle` + `EdzTheme`; property list owner-draw; tabs `Thuộc tính` / `Xem trước` (`EdzPreviewPanel`).
+
+### Changed
+- **Redesign dark-only** theo 4 mockup đã duyệt: `Thư viện EDZ`, `Nhập EDZ`, `Xuất EDZ`, `Cách xuất`; bỏ nút chuyển Sáng/Tối.
+- Kích thước: client mặc định ~1234×690, tối thiểu 1040×640.
+- Toolbar `Nhập EDZ`: `Thêm tệp` / `Chọn hết` / `Bỏ chọn` / `Nhật ký`; footer `Đã nạp: {gói} gói | Chọn: {part}/{tổng} part | Lỗi: {lỗi}` + nút `Nhập EDZ`.
+- Toolbar `Xuất EDZ`: `Chọn hết` / `Bỏ chọn` / `Nhật ký` / `Cách xuất`; toolbar `Thư viện EDZ`: `Cấu hình` / `Yêu cầu tải` / `Nhật ký`.
+- Bỏ khỏi giao diện: `Thêm thư mục`, `Xóa gói chọn`, `Xóa hết`, `Lấy từ Parts Management`, `Chỉ tải EDZ` và khối chọn thư mục ở đáy form.
+- Giữ nguyên logic EPLAN/EDZ, preview ảnh/sơ đồ và API nhập/xuất.
+
+### Fixed
+- C3 #1: nút `Cấu hình` luôn mở hộp thoại cấu hình (`ConfigureAsync`).
+- C3 #2: `ConnectAsync` gọi `ValidateSessionAsync()` (lookup tên rỗng trả `400 invalid_name`, phân biệt session hợp lệ với `401`); lỗi `401` reset `_client` và thêm gợi ý "Bấm Cấu hình để nhập License key mới."; `DescribeConnectionError` không lặp prefix.
+- C3 #3: tắt autocomplete của ô tìm kiếm một cách tường minh (`AutoCompleteMode.None`, `AutoCompleteSource.None`); chưa tái hiện được nguyên nhân gốc, chờ QA retest đợt 2.
+
+### Verified
+- Build Add-in `net48` / API 2022.0.3: **0 warning / 0 error**; `AssemblyVersion`/`FileVersion` 0.8.0.8.
+- `tests/EdzUiSmoke`: **PASS**; integration harness `oumijia-cloudflare` (`tests/integration/run.mjs`): **64/64 PASS** (C# flow 27 check, UI 17 check, Worker/admin/Sync Agent).
+- Render offscreen 11 ảnh (`Thư viện EDZ`, `Cấu hình`, `Nhập EDZ`, `Xuất EDZ`, `Cách xuất`): khớp mockup về kích thước, đường kẻ, divider, giá trị cột; **chưa phải GUI EPLAN thật**.
+- Deploy DLL 28/12 vào `%APPDATA%\Tool Oumijia\AddIn`; backup bản 27/12 tại `E:\Opencode\backups\tool-oumijia-dll-20261228-095109\`; `Install-AddIn.ps1` xác nhận `Version=0.8.0.8`.
+- Hash DLL đã deploy:
+  - `Oumijia.EplAddin.EDZ.dll` (27.648 B): `a75845e620e5a3b034b82b4083a5d60973ce708ed8da5b0c194922863d9f283d`
+  - `Oumijia.EplanUi.dll` (184.320 B): `e577c2bbc2947faff59510e35defad88ea742138d2595611b5c75ab0b98f3503`
+  - `Oumijia.EdzReader.dll` (35.328 B): `833235a70c05e7e250f7afcced14bc0e78ca3bc4d3dd7803be5d985a1291e4d9`
+  - `SharpCompress.dll` (2.475.008 B): `c58e933e2203a097c54cbe8cd5d6b5523c214c3d0b3b689ec43db0fafa169704`
+
+### Known issues / chưa xác minh
+- Chưa mở lại EPLAN GUI thật sau redesign dark-only.
+- Nhập thật vào Parts Database (B4) vẫn **BLOCKED** cho tới khi Owner chỉ định Parts Database thử nghiệm và QA xác nhận.
+- QA đợt 2 chưa chạy; Script Edition `0.8.0-script.1` chưa UAT lại trên EPLAN Education 2026.0.3.
+- MSI: giữ nguyên MSI 0.8.7; `installer/Build-Release-Msi.ps1` hiện là candidate MSI 0.8.9 (registration hotfix, Tool 0.8.0 / assembly 0.8.0.8); MSI 0.8.8 failed — không tái sử dụng.
+
+## [0.8.0.6] - 2026-12 — "Schematic selector & diagnostics (MSI 0.8.7)"
+
+### Added
+- Selector sơ đồ cố định ở đầu panel preview, không cuộn theo thumbnails; hai host ảnh/sơ đồ loại trừ nhau; chuyển view ngay trước khi render; toolbar wrap ở chiều hẹp.
+- Chẩn đoán: `%LOCALAPPDATA%\Tool Oumijia\logs\schematic-preview.log` (cục bộ, có giới hạn) + journal ghi stage, part/macro thực tế, load, project, display-list, paint, exception.
+
+### Changed
+- Smoke test hosted WinForms dùng Label tổng hợp để kiểm tra click/chuyển view, raster completion, chuyển ảnh, disposal — **không phải bằng chứng native rendering**.
+
+### Notes
+- Báo cáo trên 0.8.6: selector không đổi view với part SEW.MC07B0015-5A3-4-00 dù đã mở `ESS_Sample_Macros`; nguyên nhân gốc chưa được chứng minh.
+- `paint.ok` chỉ xác nhận API trả về, chưa xác nhận symbol hiển thị đúng; native `DrawingService`/EMA/EMS vẫn chưa được kiểm chứng.
+
+## [0.8.0.5] - 2026-12 — "Minimal UI (MSI 0.8.6)"
+
+### Changed
+- Cả hai form EDZ: bảng màu neutral light + charcoal dark, nút dịu hơn, accent xanh cho hành động chính/selection, tab phẳng hơn, giảm spacing và thu gọn vùng journal.
+- Import journal 190→148 logical px; export footer 332→272 / 410→350; vùng preview chính cao hơn. Giữ nguyên toàn bộ control/handler; toolbar sơ đồ vẫn đủ representation, variant, view, fit, zoom; canvas trắng giữ màu sơ đồ.
+
+### Notes
+- Native title bar/scrollbar và layout DPI 125/150% vẫn chưa được xác minh trên VM.
+
+## [0.8.0.4] - 2026-12 — "Xem trước sơ đồ bằng DrawingService (MSI 0.8.5)"
+
+### Added
+- `Sơ đồ điện` trong selector bên phải của cả hai form: EPLAN `DrawingService` vẽ macro thật vào vùng preview lớn; `MultiLine` / `SingleLine` / `Overview`, biến thể 1–16 (zero-based index), fit + zoom; mặc định MultiLine A.
+- Export: macro lấy từ `ARTICLE_GROUPSYMBOLMACRO` + `PathMap`; import: chỉ dùng đúng package, XML và macro manifest path của part đang chọn, giải nén đúng macro đó vào thư mục tạm và xoá khi dispose. Không fallback theo basename, không ghi archive/DB/project; cần project đang mở.
+- Giới hạn: archive ≤ 512 MiB, macro ≤ 16 MiB.
+
+### Notes
+- Chưa xác minh native API runtime & tương thích EMA/EMS; CI chỉ kiểm tra association bằng synthetic bytes, không kiểm tra render. Macro là hình sơ đồ nhà sản xuất, không tự động là full wiring diagram.
+
+## [0.8.0.3] - 2026-12 — "Screenshot review (MSI 0.8.4)"
+
+### Fixed
+- Cột giá trị bị cắt dù còn chỗ trống: refit chỉ trên list đã layout và khi đổi tab; tooltip đầy đủ giá trị; nút disabled được vẽ tường minh (tương phản tốt hơn).
+
+### Notes
+- Build trên 0.8.3; giữ nguyên mọi logic nghiệp vụ. Native title bar/scrollbar và bố cục export compact chưa thay đổi ở bản này.
+
+## [0.8.0.2] - 2026-12 — "UI polish (MSI 0.8.3)"
+
+### Fixed
+- Phím mũi tên không hoạt động và dải trắng dưới header bảng thuộc tính: chặn WinForms command/dialog/input key preprocessing trên tab buttons; thay header property native bằng control theme riêng ở cả hai chế độ, giữ nguyên ListView data/selection/copy/scroll và tắt owner-draw rows; divider cột đầu vẫn kéo được.
+
+### Notes
+- Test mới chỉ kiểm tra palette header + key preprocessing, chưa phải bàn phím/render thực tế; chưa thay đổi xử lý EDZ.
+- `AssemblyVersion`/`FileVersion` 0.8.0.2, MSI 0.8.3; chưa publish/merge.
+
+## [0.8.0.1] - 2026-12 — "Dark tab fix (MSI 0.8.2)"
+
+### Fixed
+- UAT MSI 0.8.1: tab WinForms native có nền trắng không đọc được ở Dark mode → thay `TabControl` native bằng shared two-page host; nút tab dùng màu selected/unselected tường minh + điều hướng bàn phím; không đổi gallery/property/business logic.
+
+### Notes
+- Assembly/File 0.8.0.1 (Tool 0.8.0); MSI 0.8.2 nâng cấp từ 0.8.1; chưa publish/merge.
+
+## [0.8.0] - 2026-12 — "EDZ UI redesign, preview ảnh (MSI 0.8.0 → sửa bởi 0.8.1)"
+
+### Added
+- Layout hai cột dùng chung cho `Nhập EDZ` và `Xuất EDZ`; hai tab `Thuộc tính` / `Xem trước`; bảng thuộc tính giữ nguyên toàn bộ hàng/giá trị/thứ tự/copy/scroll.
+- Xem trước ảnh: ảnh lớn giữ tỉ lệ, thumbnail dọc bên phải, zoom; đọc bất đồng bộ có giới hạn; chỉ PNG/JPEG/BMP, archive ≤ 512 MiB, ảnh ≤ 12 MiB / ≤ 12 MP, tối đa 8 ảnh, macro ≤ 16 MiB; không follow UNC/removable/reparse path.
+- Import: khớp ảnh theo đúng package/XML/picture trong EDZ. Export: đọc `ARTICLE_PICTUREFILE` cục bộ qua `PathMap`.
+- Theme Light/Dark lưu theo user (bản 0.8.0; thay bằng dark-only ở 0.8.0.8).
+- MSI 0.8.1: sửa lỗi upgrade Issue #4 (MSI 0.8.0 cài nhưng runtime vẫn 0.7.3) bằng so sánh toàn bộ manifest hash + EPLAN self-test kiểm tra version + staged replacement + journal rollback/commit cleanup; MSI 0.8.1 cho phép nâng cấp từ 0.8.0 lỗi.
+
+### Changed
+- Nhóm lại control export thành các section (phạm vi, loại bản ghi, đóng gói, đường dẫn); giữ đủ 6 checkbox loại bản ghi, record mode xuất full type và disable per-part như trước.
+
+### Notes
+- Chưa UAT runtime EPLAN đầy đủ ở thời điểm này; chưa hỗ trợ render EMA/EMS độc quyền; EPLAN 2026 runtime chưa xác minh; chỉ dùng DB test. MSI 0.8.0 lỗi không dùng cho production, thay bằng 0.8.1.
+
+## [0.7.3] - 2026-11-15
 
 Sửa thói quen mở dialog **Xuất EDZ**: cây bung hết nhánh ngay khi mở.
 
