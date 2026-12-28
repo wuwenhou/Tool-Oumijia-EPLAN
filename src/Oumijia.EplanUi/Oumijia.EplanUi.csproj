@@ -9,7 +9,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Oumijia.EplanUi</RootNamespace>
     <AssemblyName>Oumijia.EplanUi</AssemblyName>
-    <Version>0.7.3</Version>
+    <Version>0.8.0</Version>
+    <AssemblyVersion>0.8.0.8</AssemblyVersion>
+    <FileVersion>0.8.0.8</FileVersion>
     <Authors>wuwenhou</Authors>
     <Company>Tool Oumijia</Company>
     <Product>Tool Oumijia (EPLAN)</Product>
@@ -42,6 +44,14 @@
       <HintPath>$(EplanApiDir)\Eplan.EplApi.Guiu.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Eplan.EplApi.HEServicesu">
+      <HintPath>$(EplanApiDir)\Eplan.EplApi.HEServicesu.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Eplan.EplApi.DataModelu">
+      <HintPath>$(EplanApiDir)\Eplan.EplApi.DataModelu.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="Eplan.EplApi.MasterDatau">
       <HintPath>$(EplanApiDir)\Eplan.EplApi.MasterDatau.dll</HintPath>
       <Private>false</Private>
@@ -49,6 +59,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Security" />
     <ProjectReference Include="..\Oumijia.EdzReader\Oumijia.EdzReader.csproj" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

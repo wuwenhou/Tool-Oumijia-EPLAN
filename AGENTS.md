@@ -68,6 +68,7 @@ src/Oumijia.EplanAddIn/           ribbon + actions Add-in
     DiagPartsAction.cs            "OumijiaDiagParts"  (24)
     DataPortalAction.cs           "OumijiaDataPortal"  (25) — wrapper native
     ToggleMainMenuAction.cs       "OumijiaToggleMainMenu" (26)
+    EdzLibraryAction.cs           "OumijiaEdzLibrary" (34; legacy ordinals 27–33 are not reused)
 src/Oumijia.EplanUi/              net48 mặc định / net481 RC.1, x64 — UI dùng chung
   Ui/
     ImportEdzForm.cs              preview EDZ + nhập batch
@@ -77,7 +78,7 @@ src/Oumijia.EplanUi/              net48 mặc định / net481 RC.1, x64 — UI 
 src/Oumijia.EdzReader/            net48 mặc định / net481 RC.1, x64 — đọc cục bộ metadata EDZ
 tools/
   eplan-scripts/
-    OumijiaRegister.cs            script đăng ký Add-in/ordinal 21–26
+    OumijiaRegister.cs            script đăng ký Add-in/ordinal 21–26 và 34 (Kho EDZ)
     OumijiaReadReg.cs             chẩn đoán read-back
   script-edition/                 Script Edition C#5; shared UI nạp qua reflection
   install-addin/                  installer Add-in (copy dependencies)

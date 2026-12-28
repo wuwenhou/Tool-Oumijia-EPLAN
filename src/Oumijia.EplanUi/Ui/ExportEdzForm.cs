@@ -10,14 +10,13 @@ using Eplan.EplApi.MasterData;
 namespace Oumijia.EplanUi
 {
     /// <summary>
-    /// Xuất EDZ — v4:
+    /// Xuất EDZ (dark-only redesign theo mockup đã duyệt):
     ///  - Cây đúng cấu trúc Parts Management của EPLAN:
     ///      Parts (nhóm sản phẩm → part)
     ///      Accessory list / Accessory placement / Drilling pattern /
     ///      Connection point pattern / Customer / Manufacturer / supplier
-    ///    (tick 3 trạng thái, dòng đã chọn in đậm, tìm kiếm trên toàn cây)
-    ///  - Panel CHI TIẾT bên phải (part kiểu EPLAN Overview; address có địa chỉ đầy đủ)
-    ///  - Hai phạm vi xuất: "Mục đã chọn trên cây" hoặc "Theo loại bản ghi (như EPLAN)"
+    ///  - Panel phải: tab Thuộc tính (mặc định) / Xem trước.
+    ///  - Tùy chọn cách xuất nằm trong hộp thoại riêng "Cách xuất".
     ///
     /// Xuất theo cây: gom mọi mục đã tick (part + 6 loại bản ghi) → ExportPartsDatabaseItems
     /// (mixed). Nếu EPLAN từ chối, tự tách file theo loại (parts / accessory-lists / …).
@@ -37,22 +36,22 @@ namespace Oumijia.EplanUi
         private readonly Font _boldFont = new Font("Segoe UI", 9F, FontStyle.Bold);
         private bool _updatingChecks;
 
-        // ----- hàng trên
-        private readonly Label _dbLabel = new Label();
+        // ----- toolbar trái + ô tìm kiếm phải
+        private readonly Button _btnSelectAll = new EdzActionButton();
+        private readonly Button _btnClear = new EdzActionButton();
+        private readonly Button _logButton = new EdzActionButton();
+        private readonly Button _btnOptions = new EdzActionButton();
         private readonly TextBox _searchBox = new TextBox();
-        private readonly Button _btnSelectAll = new Button();
-        private readonly Button _btnClear = new Button();
-        private readonly Button _btnFromPartsMgmt = new Button();
-        private readonly Label _hintLabel = new Label();
+        private readonly Button _searchButton = new EdzActionButton();
 
-        // ----- giữa: cây + chi tiết
+        // ----- giữa: cây | tab Thuộc tính + Xem trước
         private readonly TreeView _tree = new TreeView();
-        private readonly Label _detailsHeader = new Label();
-        private readonly ListView _details = new ListView();
-        private SplitContainer _split;
+        private readonly EdzPropertyList _details = new EdzPropertyList();
+        private readonly EdzPreviewPanel _preview = new EdzPreviewPanel();
+        private readonly SplitContainer _split = new SplitContainer();
 
-        // ----- tùy chọn xuất
-        private readonly GroupBox _outputGroup = new GroupBox();
+        // ----- tùy chọn xuất (panel sống lâu dài, đặt trong hộp thoại Cách xuất)
+        private readonly Panel _optionsHost = new Panel();
         private readonly RadioButton _rbTree = new RadioButton();
         private readonly RadioButton _rbRecords = new RadioButton();
         private readonly FlowLayoutPanel _recordsPanel = new FlowLayoutPanel();
@@ -65,17 +64,17 @@ namespace Oumijia.EplanUi
         private readonly Label _recordsHint = new Label();
         private readonly RadioButton _rbSingle = new RadioButton();
         private readonly TextBox _fileTarget = new TextBox();
-        private readonly Button _browseFile = new Button();
+        private readonly Button _browseFile = new EdzActionButton();
         private readonly RadioButton _rbPerPart = new RadioButton();
         private readonly TextBox _folderTarget = new TextBox();
-        private readonly Button _browseFolder = new Button();
+        private readonly Button _browseFolder = new EdzActionButton();
         private readonly Label _targetPreview = new Label();
 
-        // ----- đáy
-        private readonly Label _countLabel = new Label();
-        private readonly Button _exportButton = new Button();
-        private readonly TextBox _log = new TextBox();
-        private Panel _bottomPanel;
+        // ----- footer: log 1 dòng + trạng thái + nút chính
+        private readonly EdzFooterBar _footer;
+        private readonly Label _countLabel;
+        private readonly Button _exportButton;
+        private readonly List<string> _logLines = new List<string>();
 
         private readonly Timer _searchTimer = new Timer();
 
@@ -87,10 +86,15 @@ namespace Oumijia.EplanUi
         private readonly HashSet<string> _checkedRecordKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _loadedKinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string _searchText = string.Empty;
+        private bool _optionsOpen;
+        private EdzExportOptionsDialog _optionsDialog;
 
         public ExportEdzForm()
         {
-            EdzDialogStyle.ApplyForm(this, "Tool Oumijia — Xuất EDZ");
+            _footer = new EdzFooterBar("Xuất EDZ", 126, true);
+            _countLabel = _footer.Status;
+            _exportButton = _footer.Primary;
+            EdzDialogStyle.ApplyForm(this, "Xuất EDZ");
             BuildUi();
         }
 
@@ -98,180 +102,214 @@ namespace Oumijia.EplanUi
 
         private void BuildUi()
         {
-            // ----- hàng trên
-            var topPanel = new Panel { Dock = DockStyle.Top, Height = 96, Padding = new Padding(8, 6, 8, 0) };
-
-            _dbLabel.Text = "Parts Database: …";
-            EdzDialogStyle.ApplyHeader(_dbLabel);
-
-            var searchRow = new FlowLayoutPanel
+            // ----- vùng trên: toolbar trái + ô tìm kiếm phải, hàng gợi ý bên dưới
+            var top = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 34,
-                WrapContents = false,
-                Padding = new Padding(0, 4, 0, 0)
+                Height = 54,
+                BackColor = EdzDialogStyle.WindowBg,
+                Padding = new Padding(EdzDialogStyle.WindowMargin, 7, 10, 0)
             };
-
-            var lblSearch = new Label { Text = "Tìm:", AutoSize = true, Margin = new Padding(0, 7, 4, 0) };
-            _searchBox.Width = 240;
-            _searchBox.Margin = new Padding(0, 4, 8, 0);
-
-            _btnSelectAll.Text = "Chọn tất cả";
-            _btnSelectAll.Size = new Size(96, EdzDialogStyle.ToolbarButtonHeight);
-            _btnSelectAll.Click += OnSelectAllClicked;
-
-            _btnClear.Text = "Bỏ chọn";
-            _btnClear.Size = new Size(80, EdzDialogStyle.ToolbarButtonHeight);
-            _btnClear.Click += OnClearAllClicked;
-
-            _btnFromPartsMgmt.Text = "Lấy từ Parts Management ▸";
-            _btnFromPartsMgmt.Size = new Size(190, EdzDialogStyle.ToolbarButtonHeight);
-            _btnFromPartsMgmt.Click += OnUseSelectionClicked;
-
-            EdzDialogStyle.ApplyToolbarButton(_btnSelectAll);
-            EdzDialogStyle.ApplyToolbarButton(_btnClear);
-            EdzDialogStyle.ApplyToolbarButton(_btnFromPartsMgmt);
-
-            searchRow.Controls.Add(lblSearch);
-            searchRow.Controls.Add(_searchBox);
-            searchRow.Controls.Add(_btnSelectAll);
-            searchRow.Controls.Add(_btnClear);
-            searchRow.Controls.Add(_btnFromPartsMgmt);
-
-            EdzDialogStyle.ApplyHint(_hintLabel);
-            _hintLabel.Text = "Mẹo: tick ô vuông trước mỗi mục để chọn; tick nhóm = chọn cả nhánh · bấm dòng để xem chi tiết.";
-
-            topPanel.Controls.Add(_hintLabel);
-            topPanel.Controls.Add(searchRow);
-            topPanel.Controls.Add(_dbLabel);
-
-            // ----- giữa: cây | chi tiết
-            EdzDialogStyle.ApplyTree(_tree);
-            _tree.Dock = DockStyle.Fill;
-            _tree.CheckBoxes = true;
-            _tree.AfterCheck += OnTreeAfterCheck;
-            _tree.AfterSelect += (s, e) => ShowDetails(e.Node);
-
-            _detailsHeader.Dock = DockStyle.Top;
-            _detailsHeader.Height = 24;
-            _detailsHeader.Padding = new Padding(4, 3, 0, 0);
-            _detailsHeader.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            _detailsHeader.Text = "Chi tiết";
-
-            EdzDialogStyle.ApplyDetails(_details);
-            _details.DoubleClick += OnDetailsDoubleClick;
-
-            var listPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 8, 4, 8) };
-            var listCaption = new Label { Text = "Parts Database → bản ghi (tick để xuất)" };
-            EdzDialogStyle.ApplyCaption(listCaption);
-            listPanel.Controls.Add(_tree);
-            listPanel.Controls.Add(listCaption);
-
-            var detailPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 8, 10, 8) };
-            detailPanel.Controls.Add(_details);
-            detailPanel.Controls.Add(_detailsHeader);
-
-            _split = new SplitContainer
+            var topGrid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Orientation = Orientation.Vertical
+                ColumnCount = 2,
+                RowCount = 2,
+                BackColor = EdzDialogStyle.WindowBg,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
-            // Lưu ý: Panel1MinSize/Panel2MinSize và SplitterDistance chỉ đặt được khi
-            // SplitContainer đã có kích thước thật — sẽ áp dụng trong OnShown (có guard).
-            _split.Panel1.Controls.Add(listPanel);
-            _split.Panel2.Controls.Add(detailPanel);
-            _split.Panel2.Resize += (s, e) => EdzDialogStyle.AdjustDetailsColumns(_details);
-            _split.SplitterMoved += (s, e) => EdzDialogStyle.AdjustDetailsColumns(_details);
+            topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            topGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24f));
+            topGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-            // ----- đáy: tùy chọn + đếm + log
-            _bottomPanel = new Panel { Dock = DockStyle.Bottom, Height = 340 };
+            var toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = EdzDialogStyle.WindowBg,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            EdzDialogStyle.ConfigureToolbarButton(_btnSelectAll, "Chọn hết", "Tick tất cả mục đang hiển thị");
+            EdzDialogStyle.ConfigureToolbarButton(_btnClear, "Bỏ chọn", "Bỏ tick tất cả mục");
+            EdzDialogStyle.ConfigureToolbarButton(_logButton, "Nhật ký", "Xem toàn bộ nhật ký");
+            EdzDialogStyle.ConfigureToolbarButton(_btnOptions, "Cách xuất", "Mở tùy chọn cách xuất EDZ");
+            _btnSelectAll.Click += OnSelectAllClicked;
+            _btnClear.Click += OnClearAllClicked;
+            _logButton.Click += delegate { ShowLog(); };
+            _btnOptions.Click += OnOptionsClicked;
+            toolbar.Controls.Add(_btnSelectAll);
+            toolbar.Controls.Add(_btnClear);
+            toolbar.Controls.Add(_logButton);
+            toolbar.Controls.Add(_btnOptions);
+            topGrid.Controls.Add(toolbar, 0, 0);
 
-            BuildOutputGroup();
-
-            var actionPanel = new Panel { Dock = DockStyle.Top, Height = EdzDialogStyle.ActionRowHeight };
-            var actionLayout = new TableLayoutPanel
+            var searchRow = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
                 RowCount = 1,
-                Padding = new Padding(10, 4, 10, 4)
+                BackColor = EdzDialogStyle.WindowBg,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
             };
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104f));
+            searchRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 24f));
 
-            _countLabel.Text = "Đã chọn: 0 part";
-            _countLabel.AutoSize = true;
-            EdzDialogStyle.ApplyStatus(_countLabel);
-            _countLabel.Anchor = AnchorStyles.Left;
-            _countLabel.Margin = new Padding(4, 10, 0, 0);
+            _searchBox.AccessibleName = "Tìm part, nhóm, hãng hoặc bản ghi trong Parts Database";
+            _searchBox.AutoCompleteMode = AutoCompleteMode.None;
+            _searchBox.AutoCompleteSource = AutoCompleteSource.None;
+            _searchBox.AutoCompleteCustomSource = null;
+            _searchBox.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode != Keys.Enter) return;
+                e.SuppressKeyPress = true;
+                ApplySearchNow();
+            };
+            Panel searchHost = EdzDialogStyle.CreateInputHost(_searchBox, String.Empty, 24);
+            searchHost.Dock = DockStyle.Fill;
+            searchHost.Margin = new Padding(0);
+            searchRow.Controls.Add(searchHost, 0, 0);
 
-            _exportButton.Text = "XUẤT RA EDZ ▸";
-            _exportButton.Size = new Size(200, EdzDialogStyle.PrimaryButtonHeight);
-            EdzDialogStyle.ApplyPrimaryButton(_exportButton);
+            _searchButton.Text = "Tìm kiếm";
+            _searchButton.AccessibleName = "Tìm kiếm trong Parts Database";
+            EdzDialogStyle.ApplyToolbarButton(_searchButton);
+            _searchButton.Dock = DockStyle.Fill;
+            _searchButton.Margin = new Padding(6, 0, 0, 0);
+            _searchButton.Click += delegate { ApplySearchNow(); };
+            searchRow.Controls.Add(_searchButton, 1, 0);
+            topGrid.Controls.Add(searchRow, 1, 0);
+
+            var hint = new Label { Text = "Tick part cần để xuất ra EDZ", Margin = new Padding(0) };
+            EdzDialogStyle.ApplyHint(hint);
+            hint.Margin = new Padding(0);
+            hint.Padding = new Padding(10, 1, 0, 0);
+            topGrid.Controls.Add(hint, 0, 1);
+
+            top.Controls.Add(topGrid);
+
+            // ----- giữa: cây | tab Thuộc tính + Xem trước
+            EdzDialogStyle.ApplyTree(_tree);
+            _tree.Dock = DockStyle.Fill;
+            _tree.CheckBoxes = true;
+            _tree.AfterCheck += OnTreeAfterCheck;
+            _tree.AfterSelect += delegate(object sender, TreeViewEventArgs e) { ShowDetails(e.Node); };
+
+            var listPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = EdzDialogStyle.PanelBg,
+                Padding = new Padding(8, 6, 8, 8)
+            };
+            listPanel.Controls.Add(_tree);
+
+            EdzDialogStyle.ApplyDetails(_details);
+            _details.DoubleClick += OnDetailsDoubleClick;
+
+            var detailPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = EdzDialogStyle.PanelBg,
+                Padding = new Padding(0)
+            };
+            detailPanel.Controls.Add(EdzPreviewPanel.BuildTabs(_preview, _details));
+
+            _split.Dock = DockStyle.Fill;
+            _split.Orientation = Orientation.Vertical;
+            _split.SplitterWidth = 10;
+            _split.BackColor = EdzDialogStyle.WindowBg;
+            _split.Panel1.BackColor = EdzDialogStyle.PanelBg;
+            _split.Panel2.BackColor = EdzDialogStyle.PanelBg;
+            _split.Panel1.Controls.Add(listPanel);
+            _split.Panel2.Controls.Add(detailPanel);
+            _split.Panel2.Resize += delegate { EdzDialogStyle.AdjustDetailsColumns(_details); };
+            _split.SplitterMoved += delegate { EdzDialogStyle.AdjustDetailsColumns(_details); };
+
+            var main = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = EdzDialogStyle.WindowBg,
+                Padding = new Padding(EdzDialogStyle.WindowMargin, 0, 10, 0)
+            };
+            main.Controls.Add(_split);
+
+            // ----- tùy chọn xuất (sẽ được đưa vào hộp thoại Cách xuất khi mở)
+            BuildOutputOptions();
+
+            // ----- footer
+            _countLabel.AccessibleName = "Số mục đã chọn";
+            _exportButton.AccessibleName = "Xuất EDZ";
             _exportButton.Enabled = false;
-            _exportButton.Dock = DockStyle.Right;
             _exportButton.Click += OnExportClicked;
 
-            actionLayout.Controls.Add(_countLabel, 0, 0);
-            actionLayout.Controls.Add(_exportButton, 1, 0);
-            actionPanel.Controls.Add(actionLayout);
+            Controls.Add(main);
+            Controls.Add(top);
+            Controls.Add(_footer);
 
-            EdzDialogStyle.ApplyLog(_log);
-
-            _bottomPanel.Controls.Add(_log);
-            _bottomPanel.Controls.Add(actionPanel);
-            _bottomPanel.Controls.Add(_outputGroup);
-
-            Controls.Add(_split);
-            Controls.Add(_bottomPanel);
-            Controls.Add(topPanel);
-
-            // ----- tìm kiếm (debounce)
+            // ----- tìm kiếm (debounce 250ms; Enter / nút Tìm kiếm lọc ngay)
             _searchTimer.Interval = 250;
-            _searchTimer.Tick += (s, e) =>
+            _searchTimer.Tick += delegate
             {
                 _searchTimer.Stop();
-                var text = (_searchBox.Text ?? string.Empty).Trim();
+                string text = (_searchBox.Text ?? string.Empty).Trim();
                 if (text == _searchText) return;
                 _searchText = text;
                 RebuildTree();
             };
-            _searchBox.TextChanged += (s, e) =>
+            _searchBox.TextChanged += delegate
             {
                 _searchTimer.Stop();
                 _searchTimer.Start();
             };
 
-            // Initial layout: the output group must already have its tree-mode height,
-            // otherwise the "→ sẽ tạo" row is clipped until the user changes a radio.
+            // Initial layout: trạng thái ban đầu của hộp thoại Cách xuất và footer.
             UpdateModes();
+            _preview.Clear("Chọn một mục để xem hình ảnh.");
         }
 
-        private void BuildOutputGroup()
+        private void BuildOutputOptions()
         {
-            _outputGroup.Dock = DockStyle.Top;
-            _outputGroup.Height = 158;
-            _outputGroup.Text = "Cách xuất";
+            _optionsHost.SuspendLayout();
+            _optionsHost.BackColor = EdzDialogStyle.PanelBg;
+            _optionsHost.Padding = new Padding(14, 10, 14, 10);
 
             // ----- hàng "phạm vi"
             var scopeFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 28,
+                Height = 30,
                 WrapContents = false,
-                Padding = new Padding(6, 2, 0, 0)
+                BackColor = EdzDialogStyle.PanelBg,
+                Padding = new Padding(0, 4, 0, 0),
+                Margin = new Padding(0)
             };
 
-            var lblScope = new Label { Text = "Phạm vi:", AutoSize = true, Margin = new Padding(0, 5, 4, 0) };
+            var lblScope = new Label
+            {
+                Text = "1. Phạm vi xuất:",
+                AutoSize = true,
+                ForeColor = EdzDialogStyle.TextPrimary,
+                BackColor = EdzDialogStyle.PanelBg,
+                Font = EdzDialogStyle.UiFont,
+                Margin = new Padding(0, 5, 8, 0)
+            };
             _rbTree.Text = "Mục đã chọn trên cây";
             _rbTree.AutoSize = true;
             _rbTree.Checked = true;
-            _rbTree.Margin = new Padding(0, 3, 12, 0);
-            _rbTree.CheckedChanged += (s, e) => UpdateModes();
+            _rbTree.ForeColor = EdzDialogStyle.TextPrimary;
+            _rbTree.BackColor = EdzDialogStyle.PanelBg;
+            _rbTree.Margin = new Padding(0, 3, 18, 0);
+            _rbTree.CheckedChanged += delegate { UpdateModes(); };
             _rbRecords.Text = "Theo loại bản ghi (như EPLAN)";
             _rbRecords.AutoSize = true;
+            _rbRecords.ForeColor = EdzDialogStyle.TextPrimary;
+            _rbRecords.BackColor = EdzDialogStyle.PanelBg;
             _rbRecords.Margin = new Padding(0, 3, 0, 0);
-            _rbRecords.CheckedChanged += (s, e) => UpdateModes();
+            _rbRecords.CheckedChanged += delegate { UpdateModes(); };
 
             scopeFlow.Controls.Add(lblScope);
             scopeFlow.Controls.Add(_rbTree);
@@ -279,9 +317,11 @@ namespace Oumijia.EplanUi
 
             // ----- hàng checkbox loại bản ghi (đầy đủ theo API đã kiểm chứng)
             _recordsPanel.Dock = DockStyle.Top;
-            _recordsPanel.Height = 58;
+            _recordsPanel.Height = 66;
             _recordsPanel.WrapContents = true;
+            _recordsPanel.BackColor = EdzDialogStyle.PanelBg;
             _recordsPanel.Padding = new Padding(20, 0, 0, 0);
+            _recordsPanel.Margin = new Padding(0);
             _recordsPanel.Visible = false;
 
             SetupRecordCheckBox(_cbParts, "Parts (linh kiện)", true);
@@ -292,39 +332,48 @@ namespace Oumijia.EplanUi
             SetupRecordCheckBox(_cbAddresses, "Customer / Manufacturer / Supplier (KH & hãng)", false);
 
             _recordsHint.Dock = DockStyle.Top;
-            _recordsHint.Height = 20;
-            _recordsHint.Padding = new Padding(20, 0, 0, 0);
-            _recordsHint.ForeColor = Color.DimGray;
+            _recordsHint.Height = 24;
+            _recordsHint.Padding = new Padding(20, 2, 0, 0);
+            _recordsHint.ForeColor = EdzDialogStyle.HintColor;
+            _recordsHint.BackColor = EdzDialogStyle.PanelBg;
+            _recordsHint.Font = EdzDialogStyle.StatusFont;
             _recordsHint.Visible = false;
-            _recordsHint.Text = "Chế độ này xuất TOÀN BỘ bản ghi theo loại đã tick (không dùng tick trên cây); file kèm macro/tài liệu nên có thể lớn.";
+            _recordsHint.Text = "Loại bản ghi: xuất TOÀN BỘ theo loại đã tick, không dùng tick trên cây. Tệp có thể lớn.";
 
-            // ----- hàng đích xuất (bảng 3 cột × 2 hàng)
+            // ----- hàng đích xuất (bảng 3 cột × 3 hàng)
             var targetLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 90,
+                Height = 96,
                 ColumnCount = 3,
                 RowCount = 3,
-                Padding = new Padding(6, 0, 6, 0)
+                BackColor = EdzDialogStyle.PanelBg,
+                Padding = new Padding(0, 4, 0, 0),
+                Margin = new Padding(0)
             };
             targetLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             targetLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             targetLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
             targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
-            targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
+            targetLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
 
             _rbSingle.Text = "Một tệp EDZ (vào thư mục):";
             _rbSingle.AutoSize = true;
             _rbSingle.Checked = true;
+            _rbSingle.ForeColor = EdzDialogStyle.TextPrimary;
+            _rbSingle.BackColor = EdzDialogStyle.PanelBg;
             _rbSingle.Anchor = AnchorStyles.Left;
-            _rbSingle.Margin = new Padding(0, 4, 8, 0);
-            _rbSingle.CheckedChanged += (s, e) => UpdateModes();
+            _rbSingle.Margin = new Padding(0, 4, 12, 0);
+            _rbSingle.CheckedChanged += delegate { UpdateModes(); };
 
+            EdzDialogStyle.ApplyInput(_fileTarget);
             _fileTarget.Dock = DockStyle.Fill;
-            _fileTarget.Margin = new Padding(0, 3, 6, 3);
+            _fileTarget.Margin = new Padding(0, 3, 8, 3);
 
             _browseFile.Text = "Chọn thư mục…";
+            _browseFile.AccessibleName = "Chọn thư mục đích cho một tệp EDZ";
+            EdzDialogStyle.ApplyToolbarButton(_browseFile);
             _browseFile.Size = new Size(116, 26);
             _browseFile.Anchor = AnchorStyles.Left;
             _browseFile.Margin = new Padding(0, 2, 0, 0);
@@ -332,21 +381,28 @@ namespace Oumijia.EplanUi
 
             _rbPerPart.Text = "Mỗi part một tệp (vào thư mục):";
             _rbPerPart.AutoSize = true;
+            _rbPerPart.ForeColor = EdzDialogStyle.TextPrimary;
+            _rbPerPart.BackColor = EdzDialogStyle.PanelBg;
             _rbPerPart.Anchor = AnchorStyles.Left;
-            _rbPerPart.Margin = new Padding(0, 4, 8, 0);
-            _rbPerPart.CheckedChanged += (s, e) => UpdateModes();
+            _rbPerPart.Margin = new Padding(0, 4, 12, 0);
+            _rbPerPart.CheckedChanged += delegate { UpdateModes(); };
 
+            EdzDialogStyle.ApplyInput(_folderTarget);
             _folderTarget.Dock = DockStyle.Fill;
-            _folderTarget.Margin = new Padding(0, 3, 6, 3);
+            _folderTarget.Margin = new Padding(0, 3, 8, 3);
 
             _browseFolder.Text = "Chọn thư mục…";
+            _browseFolder.AccessibleName = "Chọn thư mục đích cho mỗi part một tệp";
+            EdzDialogStyle.ApplyToolbarButton(_browseFolder);
             _browseFolder.Size = new Size(116, 26);
             _browseFolder.Anchor = AnchorStyles.Left;
             _browseFolder.Margin = new Padding(0, 2, 0, 0);
             _browseFolder.Click += OnBrowseFolderClicked;
 
             _targetPreview.Dock = DockStyle.Fill;
-            _targetPreview.ForeColor = Color.DimGray;
+            _targetPreview.ForeColor = EdzDialogStyle.HintColor;
+            _targetPreview.BackColor = EdzDialogStyle.PanelBg;
+            _targetPreview.Font = EdzDialogStyle.StatusFont;
             _targetPreview.Margin = new Padding(0, 4, 0, 0);
             _targetPreview.TextAlign = ContentAlignment.MiddleLeft;
             _targetPreview.Text = "→ sẽ tạo: …";
@@ -360,13 +416,26 @@ namespace Oumijia.EplanUi
             targetLayout.Controls.Add(_targetPreview, 0, 2);
             targetLayout.SetColumnSpan(_targetPreview, 3);
 
-            // Thứ tự add ngược để dock xếp đúng: targetLayout trên cùng? Không —
-            // mong muốn từ trên xuống: scopeFlow, recordsPanel, recordsHint, targetLayout.
-            // Dock=Top: control thêm SAU nằm TRÊN → thêm ngược thứ tự hiển thị.
-            _outputGroup.Controls.Add(targetLayout);
-            _outputGroup.Controls.Add(_recordsHint);
-            _outputGroup.Controls.Add(_recordsPanel);
-            _outputGroup.Controls.Add(scopeFlow);
+            var packagingCaption = new Label
+            {
+                Text = "2. Đóng gói và thư mục đích",
+                Dock = DockStyle.Top,
+                Height = 24,
+                Font = EdzDialogStyle.CaptionFont,
+                ForeColor = EdzDialogStyle.TextPrimary,
+                BackColor = EdzDialogStyle.PanelBg,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(0, 4, 0, 0)
+            };
+
+            // Dock=Top: control thêm sau nằm trên → thêm ngược thứ tự hiển thị.
+            _optionsHost.Controls.Add(targetLayout);
+            _optionsHost.Controls.Add(packagingCaption);
+            _optionsHost.Controls.Add(_recordsPanel);
+            _optionsHost.Controls.Add(_recordsHint);
+            _optionsHost.Controls.Add(scopeFlow);
+            _optionsHost.ResumeLayout(false);
+            _optionsHost.PerformLayout();
         }
 
         private void SetupRecordCheckBox(CheckBox box, string text, bool isChecked)
@@ -374,8 +443,10 @@ namespace Oumijia.EplanUi
             box.Text = text;
             box.AutoSize = true;
             box.Checked = isChecked;
+            box.ForeColor = EdzDialogStyle.TextPrimary;
+            box.BackColor = EdzDialogStyle.PanelBg;
             box.Margin = new Padding(0, 2, 16, 0);
-            box.CheckedChanged += (s, e) => UpdateCount();
+            box.CheckedChanged += delegate { UpdateCount(); };
             _recordsPanel.Controls.Add(box);
         }
 
@@ -385,6 +456,8 @@ namespace Oumijia.EplanUi
             {
                 _boldFont.Dispose();
                 _searchTimer.Dispose();
+                if (_optionsHost != null && _optionsHost.Parent == null && !_optionsHost.IsDisposed)
+                    _optionsHost.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -404,8 +477,8 @@ namespace Oumijia.EplanUi
             // SplitContainer ném lỗi nếu min-size vượt quá bề rộng hiện tại).
             try
             {
-                _split.Panel1MinSize = 340;
-                _split.Panel2MinSize = 360;
+                _split.Panel1MinSize = 360;
+                _split.Panel2MinSize = 400;
             }
             catch
             {
@@ -413,7 +486,7 @@ namespace Oumijia.EplanUi
             }
             try
             {
-                _split.SplitterDistance = Math.Max(380, (int)(_split.Width * 0.54));
+                _split.SplitterDistance = Math.Max(380, (int)Math.Round(_split.Width * 0.4913));
             }
             catch
             {
@@ -453,7 +526,6 @@ namespace Oumijia.EplanUi
 
             UseWaitCursor = true;
             var dbName = SafeDatabaseName();
-            _dbLabel.Text = "Parts Database: " + dbName + " — đang tải danh sách part…";
             try
             {
                 var stopwatch = Stopwatch.StartNew();
@@ -479,7 +551,6 @@ namespace Oumijia.EplanUi
                                stopwatch.ElapsedMilliseconds + " ms)");
 
                 var recordInfo = _records.Count > 0 ? ", " + _records.Count + " bản ghi khác" : string.Empty;
-                _dbLabel.Text = "Parts Database: " + dbName + " — " + parts.Count + " part" + recordInfo;
                 RebuildTree();
                 Log("Đã nạp " + parts.Count + " part" + recordInfo + " từ database '" + dbName + "'.");
                 foreach (var kind in new[]
@@ -621,7 +692,7 @@ namespace Oumijia.EplanUi
             {
                 _tree.Nodes.Clear();
 
-                var partsBranch = new TreeNode("Parts  (" + model.PartCount + ")")
+                var partsBranch = new TreeNode("Parts (" + model.PartCount + ")")
                 {
                     Tag = new RecordGroup(RecordGroup.KindParts, "Parts")
                 };
@@ -654,6 +725,16 @@ namespace Oumijia.EplanUi
             }
 
             UpdateCount();
+            ShowDetails(_tree.SelectedNode);
+        }
+
+        private void ApplySearchNow()
+        {
+            _searchTimer.Stop();
+            string text = (_searchBox.Text ?? string.Empty).Trim();
+            if (text == _searchText) return;
+            _searchText = text;
+            RebuildTree();
         }
 
         /// <summary>Nhánh cấp 1 cho một loại bản ghi (Accessory list, Manufacturer / supplier, …).</summary>
@@ -662,7 +743,7 @@ namespace Oumijia.EplanUi
             if (!_loadedKinds.Contains(kind)) return;
 
             var group = records.Where(x => string.Equals(x.Kind, kind, StringComparison.OrdinalIgnoreCase)).ToList();
-            var branch = new TreeNode(title + "  (" + group.Count + ")")
+            var branch = new TreeNode(title + " (" + group.Count + ")")
             {
                 Tag = new RecordGroup(kind, title)
             };
@@ -926,62 +1007,39 @@ namespace Oumijia.EplanUi
             Log("Đã bỏ chọn tất cả.");
         }
 
-        private void OnUseSelectionClicked(object sender, EventArgs e)
+        private void OnOptionsClicked(object sender, EventArgs e)
         {
-            if (_management == null || _rbRecords.Checked) return;
-
-            var partsAdded = 0;
-            var recordsAdded = 0;
-            var skipped = 0;
+            if (_optionsOpen) return;
+            _optionsOpen = true;
             try
             {
-                foreach (var item in _management.GetSelectedPartDatabaseItems(false))
+                if (_optionsHost.Parent != null) _optionsHost.Parent.Controls.Remove(_optionsHost);
+                using (var dialog = new EdzExportOptionsDialog(_optionsHost))
                 {
-                    if (item == null) continue;
-
-                    var part = item as MDPart;
-                    if (part != null)
-                    {
-                        if (_checkedIds.Add(part.AdoId)) partsAdded++;
-                        continue;
-                    }
-
-                    if (_rbPerPart.Checked)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    var record = _records.FirstOrDefault(x => x.SameAs(item));
-                    if (record == null)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    if (_checkedRecordKeys.Add(record.Key)) recordsAdded++;
+                    _optionsDialog = dialog;
+                    try { dialog.ShowDialog(this); }
+                    finally { _optionsDialog = null; }
                 }
+                if (_optionsHost.Parent != null) _optionsHost.Parent.Controls.Remove(_optionsHost);
+                UpdateModes();
+                UpdateTargetPreview();
             }
-            catch (Exception ex)
+            finally
             {
-                Log("Không đọc được danh sách đang chọn trong Parts Management: " + ex.Message);
+                _optionsOpen = false;
             }
+        }
 
-            foreach (TreeNode top in _tree.Nodes)
-            {
-                RefreshTreeStatesDeep(top);
-            }
-            UpdateCount();
-            ShowDetails(_tree.SelectedNode);
-            Log("Lấy từ Parts Management: " + partsAdded + " part, " + recordsAdded + " bản ghi khác"
-                + (skipped > 0 ? " (bỏ qua " + skipped + " — không có trong cây)" : string.Empty)
-                + " · tổng đã chọn: " + _checkedIds.Count + " part, " + _checkedRecordKeys.Count + " bản ghi khác.");
+        private void ShowLog()
+        {
+            EdzDialogStyle.ShowLogDialog(this, "Nhật ký — Xuất EDZ", _logLines);
         }
 
         // ================================================================ chi tiết
 
         private void ShowDetails(TreeNode node)
         {
+            _preview.Clear(node == null ? "Chọn một mục để xem hình ảnh." : "Chưa có hình ảnh được xác minh cho mục này.");
             _details.BeginUpdate();
             try
             {
@@ -989,15 +1047,62 @@ namespace Oumijia.EplanUi
 
                 if (node == null)
                 {
-                    _detailsHeader.Text = "Chi tiết";
                     return;
                 }
 
                 if (node.Tag is PartEntry entry)
                 {
                     var part = entry.Part;
-                    _detailsHeader.Text = entry.Label;
+                    // Resolve EPLAN variables on the EPLAN UI thread; only file IO/decoding goes to worker.
+                    try
+                    {
+                        string picture = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_PICTUREFILE);
+                        if (!String.IsNullOrWhiteSpace(picture))
+                        {
+                            string resolved = Eplan.EplApi.Base.PathMap.SubstitutePath(picture);
+                            if (!String.IsNullOrWhiteSpace(resolved) && !Path.IsPathRooted(resolved))
+                                resolved = Path.Combine(Eplan.EplApi.Base.PathMap.SubstitutePath("$(MD_IMG)"), resolved);
+                            string path = resolved;
+                            _preview.LoadImages(token => EdzPreviewImages.FromLocalFile(path, token));
+                        }
+                    }
+                    catch (Exception) { /* optional preview cannot affect export */ }
 
+                    try
+                    {
+                        string macro = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_GROUPSYMBOLMACRO);
+                        if (EdzPreviewImages.IsSchematicMacro(macro))
+                        {
+                            Action<string> report = message => EdzPreviewPanel.WriteSchematicTrace(Log,
+                                "Export " + entry.Number + " | " + macro + " | " + message);
+                            _preview.SetSchematic(() => EdzSchematicView.FromLocalReference(macro, report), report);
+                        }
+                    }
+                    catch (Exception) { /* optional preview */ }
+
+                    // ----- 10 dòng chuẩn theo mockup (nhãn tiếng Anh)
+                    AddDetail("Part number", entry.Number);
+                    AddDetail("Manufacturer", entry.Manufacturer);
+                    var supplier = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_SUPPLIER);
+                    var supplierName = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_SUPPLIER_NAME);
+                    AddDetail("Data supplier",
+                        supplier.Length == 0
+                            ? supplierName
+                            : (supplierName.Length > 0 && !string.Equals(supplierName, supplier, StringComparison.OrdinalIgnoreCase)
+                                ? supplier + " (" + supplierName + ")"
+                                : supplier));
+                    AddDetail("Type", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_PARTTYPE));
+                    AddDetail("Type number", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_TYPENR));
+                    AddDetail("Order number", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_ORDERNR));
+                    AddDetail("Designation", entry.Designation);
+                    AddDetail("Description", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_NOTE));
+                    var groupPath = entry.Path.Length > 1
+                        ? string.Join(" > ", entry.Path.Take(entry.Path.Length - 1))
+                        : string.Empty;
+                    AddDetail("Product group", groupPath);
+                    AddDetail("Last updated", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.PART_LASTCHANGE_DATE));
+
+                    // ----- chi tiết đầy đủ (giữ nguyên các dòng cũ)
                     AddDetail("Mã hàng (Part number)", entry.Number);
                     AddDetail("Số bản (Type number)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_TYPENR));
                     AddDetail("Số đặt hàng (Order number)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_ORDERNR));
@@ -1009,8 +1114,6 @@ namespace Oumijia.EplanUi
                             ? entry.Manufacturer + " (" + manufacturerName + ")"
                             : entry.Manufacturer);
 
-                    var supplier = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_SUPPLIER);
-                    var supplierName = ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_SUPPLIER_NAME);
                     AddDetail("Nhà cung cấp (Supplier)",
                         supplier.Length == 0
                             ? supplierName
@@ -1018,11 +1121,7 @@ namespace Oumijia.EplanUi
                                 ? supplier + " (" + supplierName + ")"
                                 : supplier));
 
-                    var groupPath = entry.Path.Length > 1
-                        ? string.Join(" / ", entry.Path.Take(entry.Path.Length - 1))
-                        : string.Empty;
-                    AddDetail("Nhóm sản phẩm", groupPath);
-
+                    AddDetail("Nhóm sản phẩm", groupPath.Length > 0 ? groupPath.Replace(" > ", " / ") : string.Empty);
                     AddDetail("Tên 1 (Designation 1)", entry.Designation);
                     AddDetail("Tên 2 (Designation 2)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_DESCR2));
                     AddDetail("Tên 3 (Designation 3)", ReadProp(part, Eplan.EplApi.MasterData.Properties.MDPartsDatabaseItem.ARTICLE_DESCR3));
@@ -1050,7 +1149,6 @@ namespace Oumijia.EplanUi
                 }
                 else if (node.Tag is RecordGroup recordGroup)
                 {
-                    _detailsHeader.Text = recordGroup.IsParts ? "Parts" : recordGroup.Title;
                     AddDetail("Loại bản ghi", recordGroup.Kind);
                     AddDetail("Số mục", node.Nodes.Count.ToString());
                     AddDetail("Đã chọn", CountCheckedInSubtree(node).ToString());
@@ -1060,26 +1158,26 @@ namespace Oumijia.EplanUi
                 }
                 else if (node.Tag is PartsTreeModel.Node group)
                 {
-                    _detailsHeader.Text = "Nhóm: " + group.Name;
+                    AddDetail("Nhóm", group.Name);
                     AddDetail("Số part trong nhóm", group.TotalParts.ToString());
                     AddDetail("Đã chọn trong nhóm", CountCheckedInSubtree(node).ToString());
                     AddDetail("Gợi ý", "Tick ô vuông trước nhóm để chọn/bỏ chọn cả nhánh.");
                 }
                 else
                 {
-                    _detailsHeader.Text = node.Text ?? "Chi tiết";
+                    AddDetail("Mục", node.Text);
                 }
             }
             finally
             {
                 _details.EndUpdate();
+                EdzDialogStyle.AdjustDetailsColumns(_details);
+                _details.FitColumnsAfterLayout();
             }
         }
 
         private void ShowRecordDetails(RecordItem record)
         {
-            _detailsHeader.Text = record.Label;
-
             AddDetail("Loại bản ghi", record.Kind);
             AddDetail("Tên", record.Name);
 
@@ -1157,6 +1255,7 @@ namespace Oumijia.EplanUi
         {
             var item = new ListViewItem(name ?? string.Empty);
             item.SubItems.Add(string.IsNullOrWhiteSpace(value) ? "—" : value);
+            item.ToolTipText = item.SubItems[1].Text;
             _details.Items.Add(item);
         }
 
@@ -1208,15 +1307,11 @@ namespace Oumijia.EplanUi
 
             _recordsPanel.Visible = records;
             _recordsHint.Visible = records;
-            _outputGroup.Height = records ? 228 : 158;
-            if (_bottomPanel != null)
-            {
-                _bottomPanel.Height = records ? 400 : 340;
-            }
 
             _btnSelectAll.Enabled = !records;
             _btnClear.Enabled = !records;
-            _btnFromPartsMgmt.Enabled = !records;
+            _logButton.Enabled = true;
+            _btnOptions.Enabled = true;
 
             _rbPerPart.Enabled = !records;
             _folderTarget.Enabled = !records;
@@ -1241,6 +1336,7 @@ namespace Oumijia.EplanUi
 
             UpdateCount();
             UpdateTargetPreview();
+            if (_optionsDialog != null) _optionsDialog.FitToContent();
         }
 
         private void UpdateCount()
@@ -1260,7 +1356,7 @@ namespace Oumijia.EplanUi
             else
             {
                 var recordCount = _checkedRecordKeys.Count;
-                _countLabel.Text = "Đã chọn: " + _checkedIds.Count + " part"
+                _countLabel.Text = "Chọn: " + _checkedIds.Count + " part"
                     + (recordCount > 0 ? ", " + recordCount + " bản ghi khác" : string.Empty);
                 _exportButton.Enabled = (_checkedIds.Count + recordCount) > 0;
             }
@@ -1275,7 +1371,7 @@ namespace Oumijia.EplanUi
             using (var dialog = new FolderBrowserDialog())
             {
                 dialog.Description = "Chọn THƯ MỤC đích (file EDZ được đặt tên tự động)";
-                if (dialog.ShowDialog(this) == DialogResult.OK)
+                if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
                 {
                     _fileTarget.Text = dialog.SelectedPath;
                     SaveLastFolders();
@@ -1289,7 +1385,7 @@ namespace Oumijia.EplanUi
             using (var dialog = new FolderBrowserDialog())
             {
                 dialog.Description = "Chọn thư mục đích (mỗi part một file .edz)";
-                if (dialog.ShowDialog(this) == DialogResult.OK)
+                if (dialog.ShowDialog(FindForm()) == DialogResult.OK)
                 {
                     _folderTarget.Text = dialog.SelectedPath;
                     SaveLastFolders();
@@ -1780,9 +1876,12 @@ namespace Oumijia.EplanUi
 
         private void Log(string message)
         {
+            string text = message ?? string.Empty;
             try
             {
-                _log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + message + Environment.NewLine);
+                _logLines.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + text);
+                if (_logLines.Count > 2000) _logLines.RemoveRange(0, _logLines.Count - 2000);
+                _footer.SetLog(text);
             }
             catch
             {

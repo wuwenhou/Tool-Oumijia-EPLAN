@@ -1,0 +1,5 @@
+# Candidate: Tool 0.8.0 / MSI revision 0.8.1
+
+Reported failure: 0.8.0 MSI installed but registered runtime stayed 0.7.3 (Issue #4). Fixed by full manifest hash comparison and version-checked EPLAN self-test, staged replacement, journal-based rollback, commit cleanup. MSI version 0.8.1 intentionally permits upgrade from faulty 0.8.0 product; C# version unchanged. Never install on production yet.
+
+VM executor: preserve existing 0.8.0 MSI and current backups. Build from new exact commit, verify WiX sequence and output SHA, install on same VM WITHOUT manually uninstalling the existing 0.8.0 product or manually copying DLLs. Confirm 0.8.1 MSI product, all installed runtime DLL hashes match payload, state.DllSHA256 and RuntimeVersion=0.8.0.0, fresh OnInit (version 0.8.0.0), journal removed after commit, both dialogs visibly new. Verify clean install, same-payload repair, uninstall, and rollback on isolated snapshot before release. If journal persists or failure occurs, preserve it and backup, report logs; do not delete manually. Old runtime backups/quarantine retained. No source changes by executor.

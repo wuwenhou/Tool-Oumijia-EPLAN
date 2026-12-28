@@ -19,7 +19,7 @@ public class OumijiaRegister2022
 
     private static readonly string[] ActionNames = {
         "OumijiaImportEdz", "OumijiaExportEdz", "OumijiaSelfTest",
-        "OumijiaDiagParts", "OumijiaDataPortal", "OumijiaToggleMainMenu"
+        "OumijiaDiagParts", "OumijiaDataPortal", "OumijiaToggleMainMenu", "OumijiaEdzLibrary"
     };
     private static readonly string[] ActionTypes = {
         "Oumijia.EplanAddIn.Actions.ImportEdzAction",
@@ -27,8 +27,12 @@ public class OumijiaRegister2022
         "Oumijia.EplanAddIn.Actions.SelfTestAction",
         "Oumijia.EplanAddIn.Actions.DiagPartsAction",
         "Oumijia.EplanAddIn.Actions.DataPortalAction",
-        "Oumijia.EplanAddIn.Actions.ToggleMainMenuAction"
+        "Oumijia.EplanAddIn.Actions.ToggleMainMenuAction",
+        "Oumijia.EplanAddIn.Actions.EdzLibraryAction"
     };
+    // 27 was historically allocated to OumijiaAutomationExport; legacy slots extend
+    // through 33. Do not derive new ordinals from array position: reserve 34 explicitly.
+    private static readonly int[] ActionOrdinals = { 21, 22, 23, 24, 25, 26, 34 };
     private static readonly string[] ActionFields = {
         "AssemblyName", "AssemblyPath", "TypeName", "ModuleName",
         "EnableInterface", "CheckInterface", "EnableCondition", "ActionLicense"
@@ -51,6 +55,7 @@ public class OumijiaRegister2022
         try
         {
             ValidateEnvironment(AssemblyPath, Operation);
+            ValidateActionMap();
             Settings settings = new Settings();
             try
             {
@@ -58,6 +63,11 @@ public class OumijiaRegister2022
                     Register(settings, AssemblyPath, log);
                 else if (String.Equals(Operation, "Unregister", StringComparison.OrdinalIgnoreCase))
                     Unregister(settings, AssemblyPath, log);
+                else if (String.Equals(Operation, "VerifyPrevious", StringComparison.OrdinalIgnoreCase))
+                {
+                    VerifyPrevious(settings, AssemblyPath, AssemblyName.GetAssemblyName(AssemblyPath).FullName);
+                    WriteLog(log, "OK: verified-previous " + AssemblyPath);
+                }
                 else if (String.Equals(Operation, "Verify", StringComparison.OrdinalIgnoreCase))
                 {
                     Verify(settings, AssemblyPath, AssemblyName.GetAssemblyName(AssemblyPath).FullName);
@@ -72,6 +82,27 @@ public class OumijiaRegister2022
         {
             WriteLog(log, "ERROR: " + ex);
             // EPLAN may still exit with code 0; the installer MUST inspect this fresh marker.
+        }
+    }
+
+    private static void ValidateActionMap()
+    {
+        if (ActionNames.Length != ActionTypes.Length || ActionNames.Length != ActionOrdinals.Length)
+            throw new InvalidOperationException("Action registration tables have different lengths.");
+        if (StaleActionNames.Length != StaleActionOrdinals.Length)
+            throw new InvalidOperationException("Stale action registration tables have different lengths.");
+        for (int i = 0; i < ActionNames.Length; ++i)
+        {
+            if (String.IsNullOrWhiteSpace(ActionNames[i]) || String.IsNullOrWhiteSpace(ActionTypes[i]) ||
+                ActionOrdinals[i] <= 0)
+                throw new InvalidOperationException("Invalid action registration entry at index " + i + ".");
+            for (int j = i + 1; j < ActionNames.Length; ++j)
+            {
+                if (String.Equals(ActionNames[i], ActionNames[j], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Duplicate action name: " + ActionNames[i]);
+                if (ActionOrdinals[i] == ActionOrdinals[j])
+                    throw new InvalidOperationException("Duplicate action ordinal: " + ActionOrdinals[i]);
+            }
         }
     }
 
@@ -98,8 +129,9 @@ public class OumijiaRegister2022
             throw new InvalidOperationException("AssemblyPath must be in the isolated 2022 or 2022.staging folder.");
         if (!String.Equals(operation, "Register", StringComparison.OrdinalIgnoreCase) &&
             !String.Equals(operation, "Verify", StringComparison.OrdinalIgnoreCase) &&
+            !String.Equals(operation, "VerifyPrevious", StringComparison.OrdinalIgnoreCase) &&
             !String.Equals(operation, "Unregister", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Operation must be Register, Verify, or Unregister.");
+            throw new InvalidOperationException("Operation must be Register, VerifyPrevious, Verify, or Unregister.");
         if (!String.Equals(operation, "Unregister", StringComparison.OrdinalIgnoreCase) && !File.Exists(dll))
             throw new FileNotFoundException("2022 DLL not found", dll);
     }
@@ -119,7 +151,11 @@ public class OumijiaRegister2022
         foreach (string field in ModuleFields) Delete(settings, ModulePath + "." + field);
         for (int i = 0; i < StaleActionNames.Length; ++i)
             DeleteAction(settings, StaleActionNames[i], StaleActionOrdinals[i]);
-        for (int i = 0; i < ActionNames.Length; ++i) DeleteAction(settings, ActionNames[i], 21 + i);
+        // Remove the failed 0.8.8 candidate's historical Kho EDZ key before creating
+        // the new ordinal 34 entry.
+        DeleteAction(settings, "OumijiaEdzLibrary", 27);
+        for (int i = 0; i < ActionNames.Length; ++i)
+            DeleteAction(settings, ActionNames[i], ActionOrdinals[i]);
 
         SetString(settings, ModulePath + ".AssemblyName", name);
         SetString(settings, ModulePath + ".AssemblyPath", dll);
@@ -127,22 +163,45 @@ public class OumijiaRegister2022
         SetBool(settings, ModulePath + ".LoadOnStart", true);
 
         for (int i = 0; i < ActionNames.Length; ++i)
-            WriteAction(settings, ActionNames[i], 21 + i, ActionTypes[i], dll, name);
+            WriteAction(settings, ActionNames[i], ActionOrdinals[i], ActionTypes[i], dll, name, log);
 
         Verify(settings, dll, name);
         WriteLog(log, "OK: registered " + dll);
     }
 
-    private static void Verify(Settings settings, string dll, string name)
+    private static void VerifyModule(Settings settings, string dll, string name)
     {
         AssertString(settings, ModulePath + ".AssemblyName", name);
         AssertString(settings, ModulePath + ".AssemblyPath", dll);
         AssertString(settings, ModulePath + ".TypeName", ModuleType);
         if (!settings.GetBoolSetting(ModulePath + ".LoadOnStart", 0))
             throw new InvalidOperationException("LoadOnStart read-back is false.");
+    }
+
+    // The source runtime being upgraded from MSI 0.8.7 predates the Kho EDZ action.
+    // Verify only the six actions it was required to register; the new candidate's
+    // Verify operation below requires all seven, including ordinal 34.
+    private static void VerifyPrevious(Settings settings, string dll, string name)
+    {
+        VerifyModule(settings, dll, name);
+        for (int i = 0; i < 6; ++i)
+        {
+            string baseKey = ActionsPath + ActionNames[i] + "." + ActionOrdinals[i];
+            AssertString(settings, baseKey + ".AssemblyPath", dll);
+            AssertString(settings, baseKey + ".TypeName", ActionTypes[i]);
+            AssertString(settings, baseKey + ".ModuleName", ModuleName);
+        }
+        WriteLog(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Tool Oumijia", "logs", "register-2022.log"),
+            "VERIFY PREVIOUS OK: six legacy actions; new EDZ Library action intentionally not required");
+    }
+
+    private static void Verify(Settings settings, string dll, string name)
+    {
+        VerifyModule(settings, dll, name);
         for (int i = 0; i < ActionNames.Length; ++i)
         {
-            string baseKey = ActionsPath + ActionNames[i] + "." + (21 + i);
+            string baseKey = ActionsPath + ActionNames[i] + "." + ActionOrdinals[i];
             AssertString(settings, baseKey + ".AssemblyPath", dll);
             AssertString(settings, baseKey + ".TypeName", ActionTypes[i]);
             AssertString(settings, baseKey + ".ModuleName", ModuleName);
@@ -156,15 +215,19 @@ public class OumijiaRegister2022
             throw new InvalidOperationException("Refusing to unregister a different or missing AssemblyPath: " +
                 (registered ?? "(absent)"));
         foreach (string field in ModuleFields) Delete(settings, ModulePath + "." + field);
-        for (int i = 0; i < ActionNames.Length; ++i) DeleteAction(settings, ActionNames[i], 21 + i);
+        DeleteAction(settings, "OumijiaEdzLibrary", 27);
+        for (int i = 0; i < ActionNames.Length; ++i)
+            DeleteAction(settings, ActionNames[i], ActionOrdinals[i]);
         if (settings.ExistSetting(ModulePath + ".AssemblyPath"))
             throw new InvalidOperationException("AssemblyPath still exists after unregister.");
         WriteLog(log, "OK: unregistered " + dll);
     }
 
-    private static void WriteAction(Settings settings, string action, int ordinal, string type, string dll, string name)
+    private static void WriteAction(Settings settings, string action, int ordinal,
+        string type, string dll, string name, string log)
     {
         string key = ActionsPath + action + "." + ordinal;
+        WriteLog(log, "ACTION WRITE BEGIN " + action + " ordinal=" + ordinal);
         SetString(settings, key + ".AssemblyName", name);
         SetString(settings, key + ".AssemblyPath", dll);
         SetString(settings, key + ".TypeName", type);
@@ -173,6 +236,14 @@ public class OumijiaRegister2022
         SetBool(settings, key + ".CheckInterface", false);
         SetString(settings, key + ".EnableCondition", "");
         SetBool(settings, key + ".ActionLicense", false);
+
+        // Verify every newly written action before moving on. This produces a precise
+        // action/ordinal marker if EPLAN Settings refuses a particular registration key.
+        AssertString(settings, key + ".AssemblyName", name);
+        AssertString(settings, key + ".AssemblyPath", dll);
+        AssertString(settings, key + ".TypeName", type);
+        AssertString(settings, key + ".ModuleName", ModuleName);
+        WriteLog(log, "ACTION WRITE READBACK OK " + action + " ordinal=" + ordinal);
     }
 
     private static void DeleteAction(Settings settings, string action, int ordinal)

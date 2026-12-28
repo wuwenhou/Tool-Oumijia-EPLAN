@@ -4,7 +4,8 @@
 function Get-OumijiaEplanInstallations {
     param([string[]]$Roots = @(
         (Join-Path $env:ProgramFiles 'EPLAN'),
-        $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'EPLAN' })
+        $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'EPLAN' }),
+        $(if (${env:ProgramW6432}) { Join-Path ${env:ProgramW6432} 'EPLAN' })
     ))
 
     $found = @{}
