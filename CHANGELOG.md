@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0.9] - 2027-01-02 — "Đồng bộ danh mục cục bộ + giới hạn tải 10 file"
+
+### Added
+- Worker v0.3.3: `GET /api/v1/catalog` (xác thực bằng session) trả metadata toàn bộ danh mục theo trang bằng cursor, lọc được theo `q`, `part_key`, `filename`, `brand`, `availability`. Endpoint chỉ đọc — không ghi demand, không trả bytes.
+- Thư viện EDZ: khi kết nối thành công, Tool đồng bộ toàn bộ danh mục metadata về lưu cục bộ trên máy khách (`%APPDATA%\Tool Oumijia\library-api`); `Tìm kiếm` ưu tiên tìm trong danh mục cục bộ, không thấy mới tra trực tiếp trên server. Đồng bộ dở dang không phá danh mục cục bộ cũ.
+
+### Changed
+- `Tải & nhập EDZ` chỉ tải tối đa **10 file mỗi lần bấm**; chọn quá 10 sẽ bị chặn và báo rõ. File chỉ được tải từ server/R2 khi người dùng bấm tải các part đã tick.
+
+### Verified
+- Build Add-in `net48` / API 2022.0.3: **0 warning / 0 error**; `AssemblyVersion`/`FileVersion` 0.8.0.9. `tests/EdzUiSmoke` PASS; integration harness **64/64 PASS** (gồm kiểm tra client `CatalogAsync` phân trang/tìm kiếm); Worker e2e **155/155 PASS**.
+- Deploy Worker v0.3.3 production (version `b6df3f07-1852-414c-889f-6ee1297a6f69`); smoke catalog bằng session test PASS (phân trang, tìm đúng part, `demand_pending` không đổi).
+- Deploy DLL vào `%APPDATA%\Tool Oumijia\AddIn`; backup bản trước tại `E:\Opencode\backups\tool-oumijia-dll-20270102-122857\`. Hash DLL đã deploy:
+  - `Oumijia.EplAddin.EDZ.dll` (27.648 B): `3d2705db4a98c8c0c5611c16c149198713d15b7516de32fb5d94241bea265f01`
+  - `Oumijia.EplanUi.dll` (197.120 B): `eaba359de46b0bcffd3c18d63aaf10edfc07e1a26023c16d35855f3c7afbffab`
+  - `Oumijia.EdzReader.dll` (35.328 B): `66f4899e6efb81ef081aaffa5cce27281fe5b5c77435b0069a5e1d780ccb0ac0`
+  - `SharpCompress.dll` (2.475.008 B): `c58e933e2203a097c54cbe8cd5d6b5523c214c3d0b3b689ec43db0fafa169704`
+
 ## [0.8.0.8] - 2026-12-28 — "Redesign dark-only + Kho EDZ (Thư viện EDZ) + sửa 3 lỗi C3"
 
 Bản pre-release, chưa phải bản ổn định. QA retest đợt 2 chưa chạy; chưa mở lại EPLAN GUI thật sau redesign; nhập thật vào Parts Database vẫn chờ Owner chỉ định DB thử nghiệm.

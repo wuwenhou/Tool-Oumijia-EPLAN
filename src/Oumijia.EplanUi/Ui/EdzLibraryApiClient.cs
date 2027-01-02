@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Runtime.Serialization;
@@ -25,6 +26,37 @@ namespace Oumijia.EplanUi
         [DataMember(Name="found")] public bool Found { get; set; }
         [DataMember(Name="status")] public string Status { get; set; }
         [DataMember(Name="item")] public EdzLibraryItem Item { get; set; }
+    }
+
+    [DataContract]
+    public sealed class EdzLibraryCatalogItem
+    {
+        [DataMember(Name="part_key")] public string PartKey { get; set; }
+        [DataMember(Name="filename")] public string FileName { get; set; }
+        [DataMember(Name="manufacturer")] public string Manufacturer { get; set; }
+        [DataMember(Name="brand")] public string Brand { get; set; }
+        [DataMember(Name="size_bytes")] public long SizeBytes { get; set; }
+        [DataMember(Name="sha256")] public string Sha256 { get; set; }
+        [DataMember(Name="availability")] public string Availability { get; set; }
+    }
+
+    [DataContract]
+    public sealed class EdzLibraryCatalogData
+    {
+        [DataMember(Name="items")] public List<EdzLibraryCatalogItem> Items { get; set; }
+        [DataMember(Name="next_cursor")] public string NextCursor { get; set; }
+        [DataMember(Name="total_estimate")] public long TotalEstimate { get; set; }
+        [DataMember(Name="snapshot_generated_at")] public long SnapshotGeneratedAt { get; set; }
+        [DataMember(Name="catalog_etag")] public string CatalogEtag { get; set; }
+    }
+
+    [DataContract]
+    public sealed class EdzLibraryCatalogResponse
+    {
+        [DataMember(Name="api_version")] public int ApiVersion { get; set; }
+        [DataMember(Name="request_id")] public string RequestId { get; set; }
+        [DataMember(Name="data")] public EdzLibraryCatalogData Data { get; set; }
+        [DataMember(Name="error")] public string Error { get; set; }
     }
 
     [DataContract]
@@ -97,7 +129,7 @@ namespace Oumijia.EplanUi
 
     internal static class EdzLibrarySettingsStore
     {
-        private static readonly string Root = Path.Combine(
+        internal static readonly string Root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Tool Oumijia", "library-api");
         private static readonly string UrlPath = Path.Combine(Root, "base-url.txt");
@@ -275,6 +307,39 @@ namespace Oumijia.EplanUi
             if (status != "pending" && status != "available")
                 throw new InvalidDataException("Worker trả về trạng thái part không hợp lệ.");
             result.Status = status;
+            return result;
+        }
+
+        /// <summary>
+        /// Lists catalogue metadata page by page (no file bytes and no demand is
+        /// recorded on the Worker). Used to mirror the whole catalogue into the
+        /// local store so searches run offline on the customer machine.
+        /// </summary>
+        public async Task<EdzLibraryCatalogResponse> CatalogAsync(
+            string q, string partKey, string filename, string brand, int limit, string cursor)
+        {
+            if (limit <= 0) limit = 100;
+            if (limit > 500) limit = 500;
+            var builder = new StringBuilder("/api/v1/catalog?");
+            bool first = true;
+            Action<string, string> addParam = delegate(string name, string value)
+            {
+                if (String.IsNullOrWhiteSpace(value)) return;
+                builder.Append(first ? String.Empty : "&");
+                first = false;
+                builder.Append(name).Append("=").Append(Uri.EscapeDataString(value.Trim()));
+            };
+            addParam("q", q);
+            addParam("part_key", partKey);
+            addParam("filename", filename);
+            addParam("brand", brand);
+            builder.Append(first ? String.Empty : "&");
+            builder.Append("limit=").Append(limit);
+            first = false;
+            addParam("cursor", cursor);
+            EdzLibraryCatalogResponse result = await GetJsonAsync<EdzLibraryCatalogResponse>(builder.ToString()).ConfigureAwait(false);
+            if (result == null || result.Data == null || result.Data.Items == null)
+                throw new InvalidDataException("Worker OUMIJIA trả về danh mục không hợp lệ.");
             return result;
         }
 

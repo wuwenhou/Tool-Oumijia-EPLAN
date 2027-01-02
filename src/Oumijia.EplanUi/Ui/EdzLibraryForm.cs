@@ -46,6 +46,9 @@ namespace Oumijia.EplanUi
         private readonly SplitContainer _split = new SplitContainer();
 
         private EdzLibraryApiClient _client;
+        private bool _catalogSyncing;
+        private bool _catalogReady;
+        private EdzLibraryCatalogMeta _catalogMeta;
         private LookupEntry _currentLookup;
         private string _checkedName;
         private bool _resultShown;
@@ -60,6 +63,8 @@ namespace Oumijia.EplanUi
             EdzDialogStyle.ApplyForm(this, "Thư viện EDZ");
             BuildUi();
             _downloadImport.AccessibleName = "Tải và nhập EDZ";
+            _catalogMeta = EdzLibraryCatalogStore.LoadMeta();
+            _catalogReady = _catalogMeta != null && EdzLibraryCatalogStore.Exists;
             _downloadImport.Click += async delegate { await DownloadAsync(); };
             Load += async delegate { await ConnectAsync(true); };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
@@ -399,6 +404,10 @@ namespace Oumijia.EplanUi
                 _client = client;
                 Log("Đã kết nối với thư viện EDZ");
                 UpdateActionState();
+#pragma warning disable CS4014
+                Task catalogSync = EnsureCatalogSyncAsync();
+                catalogSync.ContinueWith(delegate(Task t) { }, TaskScheduler.Default);
+#pragma warning restore CS4014
                 return true;
             }
             catch (Exception ex)
@@ -410,6 +419,63 @@ namespace Oumijia.EplanUi
                 UpdateActionState();
                 return false;
             }
+        }
+
+        // Mirrors the whole catalogue metadata list into the local store in the
+        // background. Metadata only: no file bytes are fetched here and no
+        // demand is recorded on the Worker. An interrupted sync leaves the
+        // previous local catalogue untouched (temp file is discarded).
+        private async Task EnsureCatalogSyncAsync()
+        {
+            if (_catalogSyncing) return;
+            _catalogSyncing = true;
+            try
+            {
+                if (_client == null) return;
+                EdzLibraryCatalogResponse first = await _client.CatalogAsync(null, null, null, null, 1, null);
+                EdzLibraryCatalogMeta existing = EdzLibraryCatalogStore.LoadMeta();
+                if (existing != null && EdzLibraryCatalogStore.Exists && existing.Count > 0 &&
+                    String.Equals(existing.Etag, first.Data.CatalogEtag, StringComparison.Ordinal))
+                {
+                    _catalogMeta = existing;
+                    _catalogReady = true;
+                    Log("Danh mục cục bộ đã cập nhật (" + existing.Count + " part).");
+                    return;
+                }
+                Log("Đang đồng bộ danh mục EDZ về máy (" + first.Data.TotalEstimate + " part)...");
+                EdzLibraryCatalogMeta meta;
+                using (var writer = new EdzLibraryCatalogStore.SyncWriter())
+                {
+                    writer.AppendPage(first.Data.Items);
+                    string cursor = first.Data.NextCursor;
+                    while (!String.IsNullOrEmpty(cursor))
+                    {
+                        EdzLibraryCatalogResponse page = await _client.CatalogAsync(null, null, null, null, 500, cursor);
+                        writer.AppendPage(page.Data.Items);
+                        cursor = page.Data.NextCursor;
+                        if (writer.Count % 50000 < page.Data.Items.Count)
+                            Log("Đang đồng bộ danh mục... " + writer.Count + " part");
+                        if (IsDisposed) return;
+                    }
+                    meta = new EdzLibraryCatalogMeta
+                    {
+                        Etag = first.Data.CatalogEtag,
+                        GeneratedAt = first.Data.SnapshotGeneratedAt,
+                        Count = writer.Count,
+                        SyncedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                    };
+                    writer.Commit(meta);
+                }
+                _catalogMeta = meta;
+                _catalogReady = true;
+                Log("Đã đồng bộ danh mục cục bộ: " + meta.Count + " part. Tìm kiếm sẽ chạy trong máy.");
+            }
+            catch (Exception ex)
+            {
+                if (IsAuthenticationError(ex)) _client = null;
+                Log("Đồng bộ danh mục cục bộ thất bại: " + ex.Message + " (vẫn tìm trên server như cũ).");
+            }
+            finally { _catalogSyncing = false; }
         }
 
         private static string DescribeConnectionError(Exception ex)
@@ -457,11 +523,27 @@ namespace Oumijia.EplanUi
             string rawName = (_query.Text ?? String.Empty).Trim();
             if (rawName.Length == 0)
             {
+                if (_catalogReady)
+                {
+                    ShowLocalMatches(String.Empty, EdzLibraryCatalogStore.Search(String.Empty, 200));
+                    return true;
+                }
                 Log("Vui lòng nhập tên part cần tìm kiếm.");
                 _query.Focus();
                 return false;
             }
             if (_client == null && !await ConnectAsync(true)) return false;
+
+            if (_catalogReady)
+            {
+                List<EdzLibraryCatalogEntry> localMatches = EdzLibraryCatalogStore.Search(rawName, 200);
+                if (localMatches.Count > 0)
+                {
+                    ShowLocalMatches(rawName, localMatches);
+                    return true;
+                }
+                Log("Không thấy trong danh mục cục bộ, tìm trực tiếp trên server...");
+            }
 
             SetBusy(true);
             _checkedName = null;
@@ -508,6 +590,60 @@ namespace Oumijia.EplanUi
                 return true;
             }
             finally { SetBusy(false); }
+        }
+
+        private void ShowLocalMatches(string query, List<EdzLibraryCatalogEntry> matches)
+        {
+            _checkedName = null;
+            _resultShown = true;
+            LookupEntry first = null;
+            foreach (EdzLibraryCatalogEntry match in matches)
+            {
+                var response = new EdzLibraryLookupResponse
+                {
+                    Query = query,
+                    Found = true,
+                    Status = String.Equals(match.Availability, "AVAILABLE", StringComparison.OrdinalIgnoreCase)
+                        ? "available" : "pending",
+                    Item = new EdzLibraryItem
+                    {
+                        PartName = match.PartKey,
+                        FileName = match.FileName,
+                        SizeBytes = match.SizeBytes,
+                        Sha256 = match.Sha256
+                    }
+                };
+                var entry = new LookupEntry { Query = query, PartName = match.PartKey, Response = response };
+                UpsertResult(entry);
+                if (first == null)
+                {
+                    foreach (LookupEntry candidate in _resultEntries)
+                    {
+                        if (String.Equals(NormalizePartName(candidate.PartName ?? candidate.Query),
+                            NormalizePartName(match.PartKey), StringComparison.Ordinal))
+                        {
+                            first = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (first != null && first.Row != null)
+            {
+                _results.BeginUpdate();
+                try
+                {
+                    foreach (ListViewItem row in _results.Items) row.Selected = false;
+                    first.Row.Selected = true;
+                    first.Row.Focused = true;
+                }
+                finally { _results.EndUpdate(); }
+                _currentLookup = first;
+                FillDetails(first);
+            }
+            Log("Tìm thấy " + matches.Count + " part trong danh mục cục bộ." +
+                (matches.Count >= 200 ? " Hiển thị 200 kết quả đầu — gõ hẹp từ khóa hơn để lọc." :
+                " Bấm vào một part để xem chi tiết, Yêu cầu tải để đưa vào danh sách chờ."));
         }
 
         private void UpsertResult(LookupEntry entry)
@@ -808,6 +944,11 @@ namespace Oumijia.EplanUi
             if (checkedEntries.Count == 0)
             {
                 Log("Chưa chọn part nào để tải. Bấm Yêu cầu tải để thêm part vào danh sách chờ rồi tick part cần tải.");
+                return;
+            }
+            if (checkedEntries.Count > 10)
+            {
+                Log("Chỉ tải tối đa 10 file EDZ mỗi lần. Bỏ chọn bớt part rồi bấm Tải & nhập EDZ lại.");
                 return;
             }
             if (_client == null && !await ConnectAsync(true)) return;

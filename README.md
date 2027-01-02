@@ -2,7 +2,7 @@
 
 **Add-in / Script cho EPLAN: nhập/xuất `.edz`, xem trước EDZ (thuộc tính, ảnh, sơ đồ), tra cứu & tải EDZ từ Kho EDZ OUMIJIA và mở Data Portal native của EPLAN.**
 
-> **Trạng thái (cập nhật 2026-12-28) — v0.8.0.8, pre-release.** Giao diện đã được **redesign dark-only** theo 4 mockup đã duyệt: `Thư viện EDZ` (Kho EDZ), `Nhập EDZ`, `Xuất EDZ` và hộp thoại `Cách xuất`. Source build sạch (`0 warning / 0 error`) với API EPLAN Platform 2022.0.3; kiểm chứng local bằng `tests/EdzUiSmoke` (PASS), integration harness **64/64 PASS** (C# flow 27 check + UI 17 check) và render offscreen 11 ảnh khớp mockup. **Chưa mở lại EPLAN GUI thật sau redesign**; đang chờ QA retest đợt 2 theo [docs/HANDOFF-TEST-TOOL.md](https://github.com/wuwenhou/oumijia-cloudflare/blob/main/docs/HANDOFF-TEST-TOOL.md). Chi tiết: [CHANGELOG.md](CHANGELOG.md).
+> **Trạng thái (cập nhật 2027-01-02) — v0.8.0.9, pre-release.** Giao diện đã được **redesign dark-only** theo 4 mockup đã duyệt: `Thư viện EDZ` (Kho EDZ), `Nhập EDZ`, `Xuất EDZ` và hộp thoại `Cách xuất`. Bản này bổ sung đồng bộ toàn bộ danh mục metadata về máy (lưu cục bộ để tìm kiếm trong máy); file EDZ chỉ tải khi bấm Tải & nhập EDZ, tối đa 10 file mỗi lần. Source build sạch (`0 warning / 0 error`) với API EPLAN Platform 2022.0.3; kiểm chứng local bằng `tests/EdzUiSmoke` (PASS), integration harness **64/64 PASS** (C# flow 27 check + UI 17 check) và render offscreen 11 ảnh khớp mockup. **Chưa mở lại EPLAN GUI thật sau redesign**; đang chờ QA retest đợt 2 theo [docs/HANDOFF-TEST-TOOL.md](https://github.com/wuwenhou/oumijia-cloudflare/blob/main/docs/HANDOFF-TEST-TOOL.md). Chi tiết: [CHANGELOG.md](CHANGELOG.md).
 >
 > **Giới hạn đã biết:** **nhập thật vào Parts Database chưa được test** — chỉ dùng Parts Database thử nghiệm cho tới khi Owner chỉ định DB test và QA xác nhận. Script Edition `0.8.0-script.1` dùng chung UI mới nhưng chưa UAT lại trên EPLAN Education 2026.0.3 sau redesign.
 
@@ -13,7 +13,7 @@
 
 | Hạng mục | Kết quả |
 |---|---|
-| Build Add-in `net48` / API 2022.0.3 (`-p:EplanApi2022=true`) | **0 warning / 0 error** — `AssemblyVersion`/`FileVersion` 0.8.0.8 |
+| Build Add-in `net48` / API 2022.0.3 (`-p:EplanApi2022=true`) | **0 warning / 0 error** — `AssemblyVersion`/`FileVersion` 0.8.0.9 |
 | `tests/EdzUiSmoke` (headless UI components) | **PASS** |
 | Integration harness (repo `oumijia-cloudflare`) | **64/64 PASS** — gồm C# flow 27 check, UI 17 check, Worker/admin/Sync Agent |
 | Render offscreen 11 ảnh (`Thư viện EDZ`, `Cấu hình`, `Nhập EDZ`, `Xuất EDZ`, `Cách xuất`) | Khớp mockup (kích thước, đường kẻ, divider, giá trị cột); chưa phải GUI EPLAN thật |
@@ -150,7 +150,7 @@ Repo liên quan: **[`wuwenhou/oumijia-cloudflare`](https://github.com/wuwenhou/o
 
 | Tài liệu | Nội dung |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | Lịch sử thay đổi theo version (mới nhất: 0.8.0.8) |
+| [CHANGELOG.md](CHANGELOG.md) | Lịch sử thay đổi theo version (mới nhất: 0.8.0.9) |
 | [docs/DEPLOY-v0.8.0-UI.md](docs/DEPLOY-v0.8.0-UI.md) | Redesign UI v0.8.0: phạm vi, giới hạn preview, quy trình deploy/UAT |
 | [docs/PLAN-v0.8.0-UI.md](docs/PLAN-v0.8.0-UI.md) | Kế hoạch/UX đã duyệt cho UI v0.8.0 |
 | [docs/SCHEMATIC-PREVIEW-v0.8.5.md](docs/SCHEMATIC-PREVIEW-v0.8.5.md) | Xem trước sơ đồ bằng EPLAN DrawingService |
